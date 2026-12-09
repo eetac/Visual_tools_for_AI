@@ -57,17 +57,33 @@ ollama_host_loaded_models
 **3. Average Inference Time — Stat, segons, 2 decimals**
 
 ```promql
-sum(increase(ollama_inference_total_seconds_sum{service_name=~"${Agent:regex}"}[$__range]))
+sum(
+  increase(ollama_inference_total_seconds_sum{
+    service_name=~"${Agent:regex}"
+  }[$__range])
+)
 /
-sum(increase(ollama_inference_total_seconds_count{service_name=~"${Agent:regex}"}[$__range]))
+sum(
+  increase(ollama_inference_total_seconds_count{
+    service_name=~"${Agent:regex}"
+  }[$__range])
+)
 ```
 
 **4. Average Generation Speed — Stat, tok/s, 2 decimals**
 
 ```promql
-sum(increase(ollama_inference_generation_tokens_per_second_sum{service_name=~"${Agent:regex}"}[$__range]))
+sum(
+  increase(ollama_inference_generation_tokens_per_second_sum{
+    service_name=~"${Agent:regex}"
+  }[$__range])
+)
 /
-sum(increase(ollama_inference_generation_tokens_per_second_count{service_name=~"${Agent:regex}"}[$__range]))
+sum(
+  increase(ollama_inference_generation_tokens_per_second_count{
+    service_name=~"${Agent:regex}"
+  }[$__range])
+)
 ```
 
 **5. Ollama CPU Usage — Time series, Percent (0-100)**
@@ -91,41 +107,81 @@ ollama_host_model_memory_bytes
 **7. Average Inference Time by Agent (5 min) — Time series, segons**
 
 ```promql
-sum by (service_name) (rate(ollama_inference_total_seconds_sum{service_name=~"${Agent:regex}"}[5m]))
+sum by (service_name) (
+  rate(ollama_inference_total_seconds_sum{
+    service_name=~"${Agent:regex}"
+  }[5m])
+)
 /
-sum by (service_name) (rate(ollama_inference_total_seconds_count{service_name=~"${Agent:regex}"}[5m]))
+sum by (service_name) (
+  rate(ollama_inference_total_seconds_count{
+    service_name=~"${Agent:regex}"
+  }[5m])
+)
 ```
 
 **8. Generation Speed by Agent (5 min) — Time series, tok/s**
 
 ```promql
-sum by (service_name) (rate(ollama_inference_generation_tokens_per_second_sum{service_name=~"${Agent:regex}"}[5m]))
+sum by (service_name) (
+  rate(ollama_inference_generation_tokens_per_second_sum{
+    service_name=~"${Agent:regex}"
+  }[5m])
+)
 /
-sum by (service_name) (rate(ollama_inference_generation_tokens_per_second_count{service_name=~"${Agent:regex}"}[5m]))
+sum by (service_name) (
+  rate(ollama_inference_generation_tokens_per_second_count{
+    service_name=~"${Agent:regex}"
+  }[5m])
+)
 ```
 
 **9. Average Model Load Time — Stat, segons, 2 decimals**
 
 ```promql
-sum(increase(ollama_inference_load_seconds_sum{service_name=~"${Agent:regex}"}[$__range]))
+sum(
+  increase(ollama_inference_load_seconds_sum{
+    service_name=~"${Agent:regex}"
+  }[$__range])
+)
 /
-sum(increase(ollama_inference_load_seconds_count{service_name=~"${Agent:regex}"}[$__range]))
+sum(
+  increase(ollama_inference_load_seconds_count{
+    service_name=~"${Agent:regex}"
+  }[$__range])
+)
 ```
 
 **10. Average Prompt Evaluation Time — Stat, segons, 2 decimals**
 
 ```promql
-sum(increase(ollama_inference_prompt_seconds_sum{service_name=~"${Agent:regex}"}[$__range]))
+sum(
+  increase(ollama_inference_prompt_seconds_sum{
+    service_name=~"${Agent:regex}"
+  }[$__range])
+)
 /
-sum(increase(ollama_inference_prompt_seconds_count{service_name=~"${Agent:regex}"}[$__range]))
+sum(
+  increase(ollama_inference_prompt_seconds_count{
+    service_name=~"${Agent:regex}"
+  }[$__range])
+)
 ```
 
 **11. Average Token Generation Time — Stat, segons, 2 decimals**
 
 ```promql
-sum(increase(ollama_inference_generation_seconds_sum{service_name=~"${Agent:regex}"}[$__range]))
+sum(
+  increase(ollama_inference_generation_seconds_sum{
+    service_name=~"${Agent:regex}"
+  }[$__range])
+)
 /
-sum(increase(ollama_inference_generation_seconds_count{service_name=~"${Agent:regex}"}[$__range]))
+sum(
+  increase(ollama_inference_generation_seconds_count{
+    service_name=~"${Agent:regex}"
+  }[$__range])
+)
 ```
 
 **12. Loaded Model Memory — Stat, bytes IEC, 2 decimals**
@@ -137,5 +193,9 @@ ollama_host_model_memory_bytes
 **13. Inference Calls by Agent — Bar gauge, horitzontal, Basic, color blau únic**
 
 ```promql
-sum by (service_name) (increase(ollama_inference_total_seconds_count{service_name=~"${Agent:regex}"}[$__range]))
+sum by (service_name) (
+  increase(ollama_inference_total_seconds_count{
+    service_name=~"${Agent:regex}"
+  }[$__range])
+)
 ```

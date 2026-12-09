@@ -81,57 +81,82 @@ Al camp Query, enganxar literalment:
 **1. Total Application Logs — Stat, enter, blau**
 
 ```logql
-sum(count_over_time(
-  {service_name=~"${Agent:regex}"}
-  | json | __error__="" | event!="" [$__range]
-)) or vector(0)
+sum(
+  count_over_time(
+    {service_name=~"${Agent:regex}"}
+    | json
+    | __error__=""
+    | event!=""
+    [$__range]
+  )
+) or vector(0)
 ```
 
 **2. Error Logs — Stat, verd a zero i vermell a partir d'1**
 
 ```logql
-sum(count_over_time(
-  {service_name=~"${Agent:regex}"}
-  | json | __error__="" | event!=""
-  | level=~"ERROR|CRITICAL" [$__range]
-)) or vector(0)
+sum(
+  count_over_time(
+    {service_name=~"${Agent:regex}"}
+    | json
+    | __error__=""
+    | event!=""
+    | level=~"ERROR|CRITICAL"
+    [$__range]
+  )
+) or vector(0)
 ```
 
 **3. Completed Requests — Stat, verd**
 
 ```logql
-sum(count_over_time(
-  {service_name="supervisor-agent"}
-  | json | __error__="" | event="request_completed" [$__range]
-)) or vector(0)
+sum(
+  count_over_time(
+    {service_name="supervisor-agent"}
+    | json
+    | __error__=""
+    | event="request_completed"
+    [$__range]
+  )
+) or vector(0)
 ```
 
 **4. Log Volume by Agent — Time series, bars, apilat Normal, llegenda {{service_name}}**
 
 ```logql
-sum by (service_name) (count_over_time(
-  {service_name=~"${Agent:regex}"}
-  | json | __error__="" | event!="" [1m]
-))
+sum by (service_name) (
+  count_over_time(
+    {service_name=~"${Agent:regex}"}
+    | json
+    | __error__=""
+    | event!=""
+    [1m]
+  )
+)
 ```
 
 Consulta 14
 
 ```logql
-sum by (agent_event) (count_over_time(
-  {service_name=~"${Agent:regex}"}
-  | json | __error__=""
-  | event=~"request_completed|llm_completed|tool_completed|agent_delegation_completed"
-  | label_format agent_event=`{{if eq .service_name "supervisor-agent"}}Supervisor{{else if eq .service_name "flight-agent"}}Flight{{else if eq .service_name "weather-agent"}}Weather{{else}}{{.service_name}}{{end}} - {{if eq .event "request_completed"}}Requests{{else if eq .event "llm_completed"}}LLM calls{{else if eq .event "tool_completed"}}Tools{{else if eq .event "agent_delegation_completed"}}Delegations{{end}}`
-  [$__range]
-))
+sum by (agent_event) (
+  count_over_time(
+    {service_name=~"${Agent:regex}"}
+    | json
+    | __error__=""
+    | event=~"request_completed|llm_completed|tool_completed|agent_delegation_completed"
+    | label_format agent_event=`{{if eq .service_name "supervisor-agent"}}Supervisor{{else if eq .service_name "flight-agent"}}Flight{{else if eq .service_name "weather-agent"}}Weather{{else}}{{.service_name}}{{end}} - {{if eq .event "request_completed"}}Requests{{else if eq .event "llm_completed"}}LLM calls{{else if eq .event "tool_completed"}}Tools{{else if eq .event "agent_delegation_completed"}}Delegations{{end}}`
+    [$__range]
+  )
+)
 ```
 
 **6. Agent Delegations — Logs**
 
 ```logql
 {service_name="supervisor-agent"}
-| json | __error__="" | event=~"agent_delegation.*"
+| json
+| __error__=""
+| event=~"agent_delegation.*"
 | line_format "{{.message}}"
 ```
 
@@ -139,7 +164,10 @@ sum by (agent_event) (count_over_time(
 
 ```logql
 {service_name=~"${Agent:regex}"}
-| json | __error__="" | event!="" | level=~"${Level:regex}"
+| json
+| __error__=""
+| event!=""
+| level=~"${Level:regex}"
 | line_format "{{.service_name}} | {{.message}}"
 ```
 
@@ -147,14 +175,20 @@ sum by (agent_event) (count_over_time(
 
 ```logql
 {service_name=~"${Agent:regex}"}
-| json | __error__="" | event!="" | level=~"ERROR|CRITICAL"
+| json
+| __error__=""
+| event!=""
+| level=~"ERROR|CRITICAL"
 ```
 
 **9. Logs for Selected Trace — Logs**
 
 ```logql
 {service_name=~".+-agent"}
-| json | __error__="" | trace_id!="" | trace_id="$TraceId"
+| json
+| __error__=""
+| trace_id!=""
+| trace_id="$TraceId"
 ```
 
 ## 10.3. Consultar els resultats per Trace ID

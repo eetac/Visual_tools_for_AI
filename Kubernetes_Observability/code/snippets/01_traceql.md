@@ -83,3 +83,11 @@ Per buscar les crides al model:
 ```traceql
 { span:name = "POST /chat" && resource.service.name =~ "supervisor-agent|flight-agent|weather-agent" } | avg_over_time(span:duration) by (resource.service.name)
 ```
+
+**Agent Execution Graph — filtre de spans**
+
+```traceql
+{ span:name !~ ".*http receive|.*http send" }
+```
+
+Per als panells Agent Execution Graph i Selected Trace, seleccionar el tipus de consulta Trace ID (no TraceQL) i introduir `${TraceId}`. El filtre anterior només es configura al graf.
