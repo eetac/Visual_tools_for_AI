@@ -1,0 +1,67 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: supervisor-agent
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: supervisor-agent
+  template:
+    metadata:
+      labels:
+        app: supervisor-agent
+    spec:
+      containers:
+        - name: api
+          image: agente-demo:multi-agent
+          imagePullPolicy: Never
+          command: ["uvicorn", "app.supervisor:app", "--host", "0.0.0.0", "--port", "8000"]
+          ports:
+            - containerPort: 8000
+          env:
+            - name: OTEL_SERVICE_NAME
+              value: "supervisor-agent"
+            - name: OTEL_EXPORTER_OTLP_TRACES_ENDPOINT
+              value: "http://host.docker.internal:4318/v1/traces"
+            - name: OLLAMA_BASE_URL
+              value: "http://host.docker.internal:11434"
+            - name: OLLAMA_MODEL
+              value: "qwen3.5:9b"
+            - name: FLIGHT_AGENT_URL
+              value: "http://flight-agent:8000"
+            - name: WEATHER_AGENT_URL
+              value: "http://weather-agent:8000"
+            - name: WORKER_TIMEOUT_SECONDS
+              value: "600"
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: 8000
+            initialDelaySeconds: 2
+            periodSeconds: 5
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: 8000
+            initialDelaySeconds: 10
+            periodSeconds: 10
+          resources:
+            requests:
+              cpu: 100m
+              memory: 192Mi
+            limits:
+              cpu: 500m
+              memory: 768Mi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: supervisor-agent
+spec:
+  type: ClusterIP
+  selector:
+    app: supervisor-agent
+  ports:
+    - port: 8000
+      targetPort: 8000
