@@ -24,7 +24,7 @@ basada en OpenTelemetry, Prometheus, Tempo, Loki i Grafana,
 que es desenvolupa detalladament en els apartats posteriors.
 
 <p align="center">
-  <img src="img/arquitectura.png" width="100%">
+  <img src="img/arquitectura_multiagent_kubernetes.svg" width="100%">
 </p>
 
 Cada agent escolta al port 8000 dins del clúster. Els ports
