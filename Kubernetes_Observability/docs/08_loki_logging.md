@@ -1,8 +1,10 @@
 # 8. Loki, logs estructurats i correlació amb Tempo
 
+En aquest apartat veurem com consultar els logs dels agents des de Grafana, detectar errors i relacionar els missatges amb les traces de cada petició.
+
 ## 8.1. Recopilació de logs amb OpenTelemetry
 
-Inicialment es poden consultar els logs dels contenidors amb kubectl:
+Inicialment podem consultar els logs de cada agent des de la terminal:
 
 ```bash
 kubectl logs deployment/supervisor-agent --tail=30
@@ -10,84 +12,107 @@ kubectl logs deployment/flight-agent --tail=30
 kubectl logs deployment/weather-agent --tail=30
 ```
 
-Això és útil per fer diagnòstics immediats però no centralitza els logs ni facilita consultar diverses rèpliques i execucions històriques. Loki permet emmagatzemar i recuperar els registres a través d'una mateixa font de dades. En lloc d'enviar-los directament des de Python a Loki, els agents escriuen a stdout i un Collector els recull del sistema de fitxers dels nodes. Això evita duplicar l'enviament de logs.
+Amb Loki podem consultar els logs de tots els agents des d'un mateix lloc, aplicar filtres i recuperar registres de peticions anteriors.
 
-El manifest `k8s/otel-k8s-logs.yaml` conté un ConfigMap i un DaemonSet. El receptor `filelog` llegeix els logs dels tres agents sota `/var/log/pods/default_*-agent-*`, amb patrons específics per a cada servei. `start_at: end` comença a llegir els nous registres. No garanteix recuperar els logs antics en el primer desplegament. L'operador container interpreta el format de logs del runtime i extreu metadades Kubernetes. Un transformador assigna `service.name` a partir del nom del Pod. El batch agrupa i l'exportador OTLP HTTP envia les dades a LGTM.
+Els agents escriuen els logs i el Collector d'OpenTelemetry, desplegat mitjançant `k8s/otel-k8s-logs.yaml`, els recull dels fitxers dels Pods i els envia a Loki a través de Grafana LGTM.
 
-Si surt l'error `Failed to open file ... no such file or directory`: els fitxers de `/var/log/pods` son enllaços a fitxers del runtime Docker que no eren accessibles des del Collector. Es soluciona muntant també `/var/lib/docker/containers` en mode només lectura. Aquest és el fragment rellevant del `otel-k8s-logs.yaml`:
-
-```yaml
-volumeMounts:
-  - name: config
-    mountPath: /conf
-    readOnly: true
-  - name: varlogpods
-    mountPath: /var/log/pods
-    readOnly: true
-  - name: varlibdockercontainers
-    mountPath: /var/lib/docker/containers
-    readOnly: true
+```mermaid
+flowchart LR
+    A[Agents de Kubernetes] --> B[Fitxers de logs dels Pods]
+    B --> C[OpenTelemetry Collector]
+    C -->|OTLP HTTP| D[Grafana LGTM]
+    D --> E[Loki]
+    E --> F[Grafana]
 ```
 
-Els volums corresponents es defineixen amb ConfigMap i hostPath. El Collector s'executa amb UID 0 per poder accedir als fitxers de logs dels contenidors.
+### Adaptació al runtime de Kubernetes
 
-Per comprovar el runtime del node, executar la mateixa ordre a macOS, Linux o Windows:
+El repositori inclou un únic fitxer, `k8s/otel-k8s-logs.yaml`. Abans de desplegar-lo, comprovar el runtime del node (la mateixa ordre per a macOS, Linux i Windows):
 
 ```bash
 kubectl get nodes -o wide
 ```
 
-Consultar la columna `CONTAINER-RUNTIME`.
+Consultar la columna `CONTAINER-RUNTIME`:
+
+- **Docker (`docker://`):** si els logs de `/var/log/pods` enllacen a `/var/lib/docker/containers`, mantenir el YAML tal com està. És la configuració provada durant la pràctica.
+- **containerd (`containerd://`):** si els logs es troben directament a `/var/log/pods`, sense necessitar el directori de Docker, eliminar els dos blocs següents del mateix YAML.
+
+A `volumeMounts`, eliminar:
+
+```yaml
+- name: varlibdockercontainers
+  mountPath: /var/lib/docker/containers
+  readOnly: true
+```
+
+A `volumes`, eliminar:
+
+```yaml
+- name: varlibdockercontainers
+  hostPath:
+    path: /var/lib/docker/containers
+    type: Directory
+```
+
+Aquesta adaptació depèn del runtime i de la ubicació dels logs, no del sistema operatiu. Si els directoris són diferents, cal adaptar els muntatges. La configuració amb containerd no s'ha provat durant la pràctica.
 
 ### Desplegament del Collector de logs
 
-Des del directori `code/src/03-multi-agent-observability/`, un cop comprovat el runtime i adaptat el manifest si és necessari, executar les ordres següents (comunes a macOS, Linux i Windows):
+Des del directori `code/src/03-multi-agent-observability/`, executar les ordres següents (comunes a macOS, Linux i Windows):
 
 ```bash
 kubectl apply -f k8s/otel-k8s-logs.yaml --dry-run=server
 kubectl apply -f k8s/otel-k8s-logs.yaml
-```
-
-El dry-run comprova que el servidor de Kubernetes accepta el manifest, però no garanteix que els directoris del node siguin accessibles ni que els logs arribin a Loki. Per això, després del desplegament, cal verificar l'estat del DaemonSet i els logs del Collector:
-
-```bash
 kubectl rollout status daemonset/otel-k8s-logs -n kube-system
 kubectl logs daemonset/otel-k8s-logs -n kube-system --tail=30
 ```
 
-Els missatges `Started watching file` i `log records` indiquen que el receptor està llegint fitxers. El missatge informatiu sobre prefixes OTTL és una normalització de sintaxi del transformador, no necessàriament un error. Cal comprovar igualment que les dades arriben a Loki. Si es modifica només un ConfigMap, reiniciar el Collector corresponent perquè llegeixi la nova configuració (executant al terminal `kubectl rollout restart daemonset/otel-k8s-logs -n kube-system`).
+El Collector comença a recollir els nous logs. Generar una petició al supervisor i comprovar que apareixen a Loki, tal com es mostra a l'apartat següent.
+
+Si apareix `Failed to open file`, revisar els directoris muntats al YAML i els permisos. Si es modifica la configuració del Collector, aplicar el YAML i reiniciar-lo:
+
+```bash
+kubectl rollout restart daemonset/otel-k8s-logs -n kube-system
+```
+
+Aquesta configuració és per a un entorn local. En producció cal revisar els permisos d'accés als logs del node.
 
 ## 8.2. Primeres consultes LogQL
 
-Entrar a Grafana → Explore → Loki → Code, seleccionar Last 5 minutes i executar:
+LogQL és el llenguatge de consulta de Loki. A Grafana, entrar a **Explore → Loki → Code**, seleccionar **Last 5 minutes** i provar les consultes següents.
+
+**Consultar els logs dels tres agents:**
 
 ```logql
 {service_name=~"supervisor-agent|flight-agent|weather-agent"}
 ```
 
-Es poden excloure els health checks sense modificar els logs emmagatzemats:
+**Excloure els missatges de comprovació de salut:**
 
 ```logql
 {service_name=~".+-agent"} != "GET /health"
 ```
 
-Es pot limitar la cerca a un agent, a un Pod concret o a un fragment del missatge:
+**Consultar només els logs del supervisor:**
 
 ```logql
 {service_name="supervisor-agent"}
 ```
 
+**Buscar els missatges de delegació del supervisor:**
+
 ```logql
 {service_name="supervisor-agent"} |= "Delegando"
 ```
 
-Els selectors entre claus filtren les etiquetes de Loki, els operadors de pipeline filtren o transformen el contingut. Per consultar un Pod concret es pot afegir `k8s_pod_name` al selector si aquesta etiqueta està disponible, o filtrar el camp extret segons la configuració d'Loki.
+Aquestes consultes només filtren els resultats que es mostren, no eliminen els logs emmagatzemats.
 
 ## 8.3. Logs estructurats en JSON
 
-En els exemples inicials, els logs són missatges de text. Per facilitar la consulta, el tercer exemple incorpora `app/logging_config.py`, que proporciona un format comú en JSON. Els agents registren esdeveniments amb la funció `log_event()`. S'incorpora el Trace ID i el Span ID del context actiu d'OpenTelemetry, sense generar identificadors independents.
+Per facilitar les cerques, el tercer exemple utilitza `app/logging_config.py` per generar logs en format JSON. Cada registre pot incloure l'agent, el tipus d'esdeveniment, el missatge, la durada i el Trace ID de la petició.
 
-Un exemple simplificat de format seria el següent:
+Per exemple:
 
 ```json
 {
@@ -104,44 +129,56 @@ Un exemple simplificat de format seria el següent:
 }
 ```
 
-Els identificadors, els temps i els camps varien segons l'esdeveniment. El timestamp és UTC, Grafana pot mostrar-lo en hora local. Els nous logs no inclouen deliberadament el prompt ni la resposta completa del model, tot i que alguns arguments de les eines es registren per explicar l'execució.
+El Trace ID permet relacionar els logs amb les traces de Tempo. El Span ID identifica l'operació concreta dins de la traça. Els logs no inclouen el prompt ni la resposta completa del model, tot i que poden registrar arguments de les eines.
 
-| Esdeveniments                                                           | Significat                            |
-| ----------------------------------------------------------------------- | ------------------------------------- |
-| request_started / request_completed / request_failed                    | Inici, final o fallada de la petició. |
-| agent_delegation / agent_delegation_completed / agent_delegation_failed | Delegació del supervisor i resultat.  |
-| llm_started / llm_completed / llm_failed                                | Crida al model i resultat.            |
-| tool_started / tool_completed / tool_failed                             | Execució d'una eina i resultat.       |
-| flight_time_calculated                                                  | Càlcul del temps de vol.              |
-| simulated_weather_lookup                                                | Consulta meteorològica simulada.      |
+Els principals esdeveniments són:
 
-Amb els logs en JSON, `| json` extreu els camps i `| __error__=""` exclou les línies que no s'han pogut interpretar. Això permet eliminar els missatges d'Uvicorn que no són JSON estructurat sense perdre'ls a Loki.
+| Esdeveniments                                                                 | Significat                       |
+| ----------------------------------------------------------------------------- | -------------------------------- |
+| `request_started` / `request_completed` / `request_failed`                    | Peticions.                       |
+| `agent_delegation` / `agent_delegation_completed` / `agent_delegation_failed` | Delegacions del supervisor.      |
+| `llm_started` / `llm_completed` / `llm_failed`                                | Crides al model.                 |
+| `tool_started` / `tool_completed` / `tool_failed`                             | Execució de les eines.           |
+| `flight_time_calculated`                                                      | Càlcul del temps de vol.         |
+| `simulated_weather_lookup`                                                    | Consulta meteorològica simulada. |
+
+Amb `| json` podem consultar els camps del registre i amb `| __error__=""` descartem de la consulta els missatges que no s'han pogut interpretar com a JSON.
+
+**Consultar els esdeveniments de l'aplicació:**
 
 ```logql
 {service_name=~".+-agent"}
 | json | __error__="" | event!=""
 ```
 
+**Consultar les crides al model completades:**
+
 ```logql
 {service_name=~".+-agent"}
 | json | __error__="" | event="llm_completed"
 ```
+
+**Consultar els errors:**
 
 ```logql
 {service_name=~".+-agent"}
 | json | __error__="" | level=~"ERROR|CRITICAL"
 ```
 
+**Consultar els logs d'una petició concreta:**
+
 ```logql
 {service_name=~".+-agent"}
 | json | __error__="" | trace_id="2260668da7163197ea9b804543a76030"
 ```
 
-El Trace ID de l'última consulta s'ha de substituir pel de la petició actual i triar un interval temporal que inclogui la petició.
+Substituir el Trace ID pel de la petició que es vol analitzar i seleccionar l'interval de temps corresponent.
 
 ## 8.4. Correlació Loki → Tempo
 
-Grafana permet obrir una traça a partir d'un log i consultar els logs associats a una traça. Es configura una sola vegada a Connections → Data sources → Loki, a l'apartat Derived fields. Si ja hi ha un camp `trace_id` configurat per defecte amb Type Label, editar-lo en lloc de duplicar-lo. Els identificadors de la pràctica formen part del cos JSON del log.
+Podem passar directament d'un log a la traça de la petició per veure el recorregut complet pels agents.
+
+A Grafana, entrar a **Connections → Data sources → Loki → Derived fields**. Si ja existeix un camp `trace_id`, editar-lo en lloc de duplicar-lo.
 
 | Camp          | Valor                                  |
 | ------------- | -------------------------------------- |
@@ -153,15 +190,17 @@ Grafana permet obrir una traça a partir d'un log i consultar els logs associats
 | Query         | `${__value.raw}`                       |
 | URL Label     | View trace in Tempo                    |
 
-La regex captura els 32 caràcters hexadecimals del camp trace_id. La variable de Grafana substitueix automàticament el valor capturat a la consulta de Tempo. Clicar Save & test. A Explore → Loki, consultar els logs JSON, desplegar-ne un i clicar View trace in Tempo. Es mostra la traça completa associada.
+Prémer **Save & test**. A Explore → Loki, obrir un log en JSON i clicar **View trace in Tempo**. Grafana utilitza el Trace ID del log per obrir la traça corresponent.
 
 ![Correlació Loki → Tempo: log i traça amb el mateix identificador.](img/correlacio.png)
 
-En la captura de dalt es pot veure que la traça tenia una durada de 19.55 s, 24 spans i 3 serveis. Els logs mostren dues delegacions completades sense fallades.
+En aquesta prova, la traça dura 19,55 s, conté 24 spans i hi participen els tres agents. Les dues delegacions es completen sense errors.
 
 ## 8.5. Correlació Tempo → Loki
 
-A Connections → Data sources → Tempo, obrir Trace to logs. La consulta predeterminada d'LGTM cercava `trace_id` com a camp sense interpretar el JSON i limitava els resultats al servei seleccionat. Es substitueix per una consulta que recupera els registres dels 3 agents.
+També podem fer el recorregut invers: obrir una traça i consultar tots els logs associats a la petició.
+
+Entrar a **Connections → Data sources → Tempo → Trace to logs** i configurar:
 
 | Camp                  | Valor                        |
 | --------------------- | ---------------------------- |
@@ -173,31 +212,45 @@ A Connections → Data sources → Tempo, obrir Trace to logs. La consulta prede
 | Filter by span ID     | Desactivat                   |
 | Use custom query      | Activat                      |
 
-Al camp Query, enganxar literalment:
+Al camp **Query**, enganxar:
 
 ```logql
 {service_name=~".+-agent"} | json | __error__="" | trace_id="${__trace.traceId}"
 ```
 
-La consulta filtra explícitament el Trace ID i no necessita els filtres automàtics. Els desplaçaments de temps han d'incloure la unitat `s`, sinó surt error de validació. Clicar Save & test. A Explore → Tempo, obrir una traça i prémer Related logs, preferentment des del span principal del supervisor per abastar tota la petició. La consulta s'omple automàticament amb l'identificador de la traça.
+Prémer **Save & test**. A Explore → Tempo, obrir una traça i clicar **Related logs** des del span principal del supervisor. Es mostraran els logs dels tres agents associats al mateix Trace ID.
 
 ![Correlació Tempo → Loki: 32 registres filtrats automàticament.](img/correlacio-inversa.png)
 
-Els enllaços entre les fonts de dades formen part de la configuració de Grafana, no del JSON dels dashboards.
+Aquesta configuració es fa una sola vegada a Grafana i no forma part del JSON del dashboard.
 
 ## 8.6. Dashboard 3 — Multi-Agent Kubernetes Logging
 
-Importar el [JSON original de 9 panells](../code/src/03-multi-agent-observability/dashboards/Multi-Agent%20Kubernetes%20Logging.json) o crear un dashboard anomenat `Multi-Agent Kubernetes Logging` amb Loki com a font de dades i interval de 15 minuts. Crear les variables següents a Dashboard settings → Variables:
+Aquest dashboard permet veure l'activitat dels agents, detectar errors i consultar els logs d'una petició concreta.
 
-| Name    | Tipus                             | Opcions / valor                                                         |
-| ------- | --------------------------------- | ----------------------------------------------------------------------- |
-| Agent   | Custom, Multi-value i Include All | supervisor-agent,flight-agent,weather-agent. Custom all value: .+-agent |
-| Level   | Custom, Multi-value i Include All | DEBUG,INFO,WARNING,ERROR,CRITICAL. Custom all value: .+                 |
-| TraceId | Text box                          | Label: Trace ID, valor inicial buit o identificador de prova.           |
+Es pot importar directament el [JSON del dashboard de 9 panells](../code/src/03-multi-agent-observability/dashboards/Multi-Agent%20Kubernetes%20Logging.json) o crear-lo seguint els passos següents.
 
-Seleccionar All a Agent i Level. El JSON original conserva les seleccions `supervisor-agent`, `DEBUG` i un Trace ID de prova antic, cal actualitzar aquests valors després d’importar-lo. Agent filtra els panells dependents dels agents, Level només filtra Application Logs. Els panells específics del supervisor i el de traça completa són independents d'aquests filtres. En crear panells, seleccionar Loki → Code. Les consultes agregades utilitzen Instant i els logs utilitzen Range.
+### Configuració del dashboard
 
-**1. Total Application Logs — Stat, enter, blau**
+Crear un dashboard anomenat `Multi-Agent Kubernetes Logging`, amb Loki com a font de dades i un interval de **Last 15 minutes**. A Dashboard settings → Variables, afegir:
+
+| Name    | Tipus                             | Opcions / valor                                                             |
+| ------- | --------------------------------- | --------------------------------------------------------------------------- |
+| Agent   | Custom, Multi-value i Include All | `supervisor-agent,flight-agent,weather-agent`. Custom all value: `.+-agent` |
+| Level   | Custom, Multi-value i Include All | `DEBUG,INFO,WARNING,ERROR,CRITICAL`. Custom all value: `.+`                 |
+| TraceId | Text box                          | Label: Trace ID. valor inicial buit.                                        |
+
+Després de crear o importar el dashboard, seleccionar **All** a Agent i Level i introduir un Trace ID recent. Agent filtra els panells que depenen de l'agent, Level filtra Application Logs i TraceId permet consultar una petició concreta.
+
+### Panells i consultes LogQL
+
+Si s'ha importat el JSON, no cal crear els panells de nou. Per construir-los manualment, seleccionar Loki → Code. Utilitzar Instant per als Stats i el Bar gauge, i Range per a les gràfiques temporals i els logs.
+
+**1. Total Application Logs**
+
+Nombre total de logs de l’aplicació.
+
+Configuració: Stat, enter, blau.
 
 ```logql
 sum(
@@ -211,7 +264,11 @@ sum(
 ) or vector(0)
 ```
 
-**2. Error Logs — Stat, verd a zero i vermell a partir d'1**
+**2. Error Logs**
+
+Nombre de logs amb errors.
+
+Configuració: Stat, enter, verd a zero i vermell a partir d’1.
 
 ```logql
 sum(
@@ -226,7 +283,11 @@ sum(
 ) or vector(0)
 ```
 
-**3. Completed Requests — Stat, verd**
+**3. Completed Requests**
+
+Peticions completades pel supervisor, sense comptar les peticions internes dels especialistes.
+
+Configuració: Stat, verd.
 
 ```logql
 sum(
@@ -240,9 +301,11 @@ sum(
 ) or vector(0)
 ```
 
-Només es compten les peticions completades del supervisor, no les peticions internes dels especialistes.
+**4. Log Volume by Agent**
 
-**4. Log Volume by Agent — Time series, bars, apilat Normal, llegenda {{service_name}}**
+Nombre de logs de cada agent durant el minut anterior a cada punt.
+
+Configuració: Time series, Bars, Stack series: Normal, llegenda `{{service_name}}`.
 
 ```logql
 sum by (service_name) (
@@ -256,11 +319,11 @@ sum by (service_name) (
 )
 ```
 
-Cada punt compta els registres del minut anterior. Si els punts se solapen, no s'han de sumar totes les barres per obtenir el total de logs. És preferible anomenar el panell Log Volume by Agent (1 min) per fer explícita la finestra.
+**5. Events by Agent**
 
-**5. Events by Agent — Bar gauge, horitzontal, Gradient, color blau únic**
+Nombre de peticions, crides al model, eines i delegacions completades per cada agent.
 
-Es va simplificar la consulta per mostrar només els esdeveniments de finalització, evitant duplicar visualment els d'inici. La plantilla `label_format` canvia els noms mostrats, no els registres emmagatzemats. Llegenda `{{agent_event}}`, mínim 0 i decimals 0.
+Configuració: Bar gauge, horitzontal, Gradient, blau, mínim 0, decimals 0, llegenda `{{agent_event}}`.
 
 ```logql
 sum by (agent_event) (
@@ -275,7 +338,11 @@ sum by (agent_event) (
 )
 ```
 
-**6. Agent Delegations — Logs**
+**6. Agent Delegations**
+
+Missatges de les delegacions del supervisor.
+
+Configuració: Logs.
 
 ```logql
 {service_name="supervisor-agent"}
@@ -285,7 +352,11 @@ sum by (agent_event) (
 | line_format "{{.message}}"
 ```
 
-**7. Application Logs — Logs**
+**7. Application Logs**
+
+Logs de l’aplicació filtrats per agent i nivell.
+
+Configuració: Logs.
 
 ```logql
 {service_name=~"${Agent:regex}"}
@@ -296,7 +367,11 @@ sum by (agent_event) (
 | line_format "{{.service_name}} | {{.message}}"
 ```
 
-**8. Error Details — Logs**
+**8. Error Details**
+
+Detall dels missatges d’error.
+
+Configuració: Logs.
 
 ```logql
 {service_name=~"${Agent:regex}"}
@@ -306,7 +381,11 @@ sum by (agent_event) (
 | level=~"ERROR|CRITICAL"
 ```
 
-**9. Logs for Selected Trace — Logs**
+**9. Logs for Selected Trace**
+
+Tots els logs associats al Trace ID seleccionat.
+
+Configuració: Logs.
 
 ```logql
 {service_name=~".+-agent"}
@@ -316,12 +395,14 @@ sum by (agent_event) (
 | trace_id="$TraceId"
 ```
 
-Als quatre panells de logs, activar Show time, Wrap lines i Enable log details, desactivar Show labels si es vol una visualització més compacta i seleccionar Deduplication None. Ordenar els tres primers de més recent a més antic i el panell de traça seleccionada de més antic a més recent. Els dos últims mantenen el JSON complet perquè es puguin consultar els camps i utilitzar la regex de correlació. En els panells amb `line_format`, el cos visible és abreujat, el log original es conserva a Loki.
+Als quatre panells de logs, activar Show time, Wrap lines i Enable log details. Seleccionar Deduplication None. Ordenar els logs del més recent al més antic, excepte Logs for Selected Trace, que s'ordena del més antic al més recent per seguir l'execució. Error Details i Logs for Selected Trace mantenen el JSON complet per poder consultar-ne els camps i obrir la traça.
+
+### Comprovar el dashboard
 
 ![Dashboard de logs amb una petició completada i zero errors.](img/logging.png)
 
 ![Detall dels panells de delegacions, logs i traça seleccionada.](img/logging-detall.png)
 
-En la prova de la figura es van obtenir 32 logs, zero errors i una petició completada.
+En aquesta prova es van obtenir 32 logs, zero errors i una petició completada.
 
-Comprovar els filtres seleccionant un sol agent, el nivell INFO o ERROR i el Trace ID d'una petició recent. Si no hi ha errors, Error Details pot mostrar No data. Si es tria DEBUG però els logs són INFO, Application Logs també pot mostrar No data. En acabar, tornar a All, guardar el dashboard i exportar-lo en format JSON amb el nom `Multi-Agent Kubernetes Logging.json`.
+Provar els filtres Agent i Level i introduir el Trace ID d'una petició. Si no hi ha errors, és normal que Error Details mostri No data. En acabar, tornar a seleccionar All, guardar el dashboard i exportar-lo amb el nom `Multi-Agent Kubernetes Logging.json`.
