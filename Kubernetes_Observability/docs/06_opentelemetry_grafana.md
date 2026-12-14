@@ -255,6 +255,6 @@ Les consultes agregades necessiten una versió de Tempo compatible amb TraceQL M
 
 ![Dashboard de traces, tokens i eines.](img/observabilitat.png)
 
-En aquesta prova s'observa una petició de 19,09 s, sis crides al LLM i 3.812 tokens (3.370 d'entrada i 442 de sortida). Les quatre eines s'han executat una vegada.
+En aquesta prova s'observa una petició de 20.20 s, 6 crides al LLM i 3803 tokens (3363 d'entrada i 440 de sortida). Les quatre eines s'han executat una vegada.
 
 El temps del supervisor ja inclou les operacions dels especialistes. Per tant, no s'han de sumar les durades dels tres agents per calcular el temps total de resposta.
