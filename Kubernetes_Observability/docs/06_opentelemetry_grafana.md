@@ -2,21 +2,30 @@
 
 ## 6.1. Els tres pilars de l'observabilitat
 
-L'observabilitat permet comprendre l'estat intern d'un sistema a partir de la informació que genera. No n'hi ha prou amb saber si una API retorna HTTP 200, ens interessa saber quines operacions s'han executat, quant han trigat, quins recursos han consumit i quins errors s'han produït.
+L'observabilitat ens permet entendre què passa dins de l'aplicació: quines operacions s'executen, quant triguen, quins recursos consumeixen i si es produeixen errors.
 
-| Senyal    | Informació                                                   | Exemple en aquesta pràctica                                   |
-| --------- | ------------------------------------------------------------ | ------------------------------------------------------------- |
-| Traces    | Seqüència i relació temporal entre operacions d'una petició. | POST /chat → llm.chat → delegació HTTP → agent especialitzat. |
-| Mètriques | Mesures numèriques al llarg del temps.                       | CPU, memòria, nombre de rèpliques, durada d'inferència.       |
-| Logs      | Registres d'esdeveniments concrets.                          | Inici d'una crida al LLM, resposta d'un agent o error.        |
+| Senyal    | Què ens permet veure?                 | Exemple                                           |
+| --------- | ------------------------------------- | ------------------------------------------------- |
+| Traces    | El recorregut d'una petició.          | Crides al LLM i delegacions entre agents.         |
+| Mètriques | El rendiment i el consum de recursos. | CPU, memòria, rèpliques i temps d'inferència.     |
+| Logs      | Els esdeveniments que es produeixen.  | Inici d'una petició, execució d'una eina o error. |
 
-OpenTelemetry (OTel) és un estàndard i un conjunt d'eines per instrumentar aplicacions i transportar telemetria. No és una base de dades ni una interfície de visualització. L'SDK s'integra en el programa Python. El Collector rep, processa i exporta dades a altres sistemes. OTLP és el protocol emprat per enviar la telemetria. En aquesta pràctica es fa servir OTLP sobre HTTP al port 4318.
+**OpenTelemetry (OTel)** permet recopilar i enviar aquestes dades. L'SDK s'integra al codi Python i el Collector rep les dades i les distribueix. En aquesta pràctica utilitzem el protocol OTLP sobre HTTP (port 4318).
 
-Grafana LGTM agrupa en un contenidor les eines necessàries per a un entorn local d'observabilitat: Loki, Grafana, Tempo i Prometheus, juntament amb un receptor OpenTelemetry. Permet començar sense desplegar individualment tots aquests components.
+**Grafana LGTM** agrupa en un únic contenidor Docker les eines següents:
+
+| Eina       | Funció                                       |
+| ---------- | -------------------------------------------- |
+| Tempo      | Emmagatzemar i consultar traces.             |
+| Prometheus | Emmagatzemar i consultar mètriques.          |
+| Loki       | Emmagatzemar i consultar logs.               |
+| Grafana    | Visualitzar les dades mitjançant dashboards. |
+
+El contenidor també inclou un OpenTelemetry Collector. Així no cal instal·lar cada eina per separat.
 
 ## 6.2. Instal·lació de Grafana LGTM
 
-Amb Docker Desktop actiu, crear el contenidor una sola vegada. La comanda següent és una configuració local reproduïble amb un volum persistent. Si el contenidor ja existeix, no s'ha de recrear perquè podria canviar la configuració i les dades que s'han desat.
+Amb Docker Desktop en funcionament, crear el contenidor LGTM. Només cal executar les ordres del sistema operatiu corresponent.
 
 **macOS i Linux (zsh/bash)**
 
@@ -38,24 +47,40 @@ docker run -d --name grafana-lgtm `
   grafana/otel-lgtm
 ```
 
-Els ports 4317 i 4318 permeten rebre OTLP per gRPC i HTTP respectivament. Només s'utilitza HTTP en els exemples del projecte. El port 3000 correspon a la interfície web. Si un port ja està ocupat, revisar quin procés l'utilitza abans d'aturar-lo.
+| Port | Funció                                                          |
+| ---- | --------------------------------------------------------------- |
+| 3000 | Interfície web de Grafana.                                      |
+| 4317 | Recepció de dades OTLP per gRPC (no utilitzat en els exemples). |
+| 4318 | Recepció de dades OTLP per HTTP.                                |
+
+El volum `grafana-lgtm-data` permet conservar les dades entre reinicis. Aquesta configuració és per a una pràctica local, no s'han d'exposar els ports de telemetria a xarxes no fiables.
+
+Si el contenidor ja existeix, no cal tornar-lo a crear. Executar `docker start grafana-lgtm` si està aturat.
+
+Comprovar que funciona (tots els sistemes operatius):
 
 ```bash
 docker ps
 docker logs grafana-lgtm --tail=30
 ```
 
-Accedir a http://localhost:3000. Segons la versió d'LGTM, la interfície ja inclou les fonts de dades Prometheus, Tempo i Loki.
+Obrir [http://localhost:3000](http://localhost:3000) i comprovar que les fonts de dades Tempo, Prometheus i Loki estan disponibles.
 
 ## 6.3. Instrumentació de les traces dels agents
 
-El fitxer `app/telemetry.py` configura un `TracerProvider`, un `BatchSpanProcessor` i un exportador OTLP HTTP. Cada procés rep una identitat definida per `service.name`, `service.instance.id`, `k8s.pod.name` i `agent.role`. FastAPIInstrumentor genera spans de les peticions HTTP entrants. S'exclouen /health, /docs, /openapi.json i /redoc per evitar que les sondes i la documentació generin traces innecessàries.
+El fitxer `app/telemetry.py` incorpora OpenTelemetry als agents. Permet registrar les peticions HTTP, les crides al model, les eines executades i les delegacions entre agents, juntament amb la durada i els possibles errors.
 
-Una traça representa l'execució distribuïda d'una petició. El Trace ID identifica tota l'execució (32 caràcters hexadecimals) i cada Span ID identifica una operació (16 caràcters). Un span té nom, durada, atributs, estat i, si escau, un pare.
+Una **traça** representa tota l'execució d'una petició. Està formada per **spans**, que representen les operacions individuals. El **Trace ID** identifica la petició completa i el **Span ID** identifica cadascuna de les operacions.
 
-El middleware `trace_model()` envolta cada crida al LLM amb un span `llm.chat`, registra el proveïdor, el model i els tokens que retorna LangChain. El middleware `trace_tool()` envolta l'execució de les eines amb spans `tool.<nom>`. Quan es produeix una excepció o una eina retorna un error estructurat, es pot registrar el problema i marcar l'operació com a errònia. No cal modificar cada eina per instrumentar totes les crides al model.
+En el nostre exemple:
 
-El supervisor crea spans de tipus client HTTP (`http.delegate.flight` i `http.delegate.weather`). Abans d'enviar la petició, `inject(headers)` insereix el context W3C Trace Context a les capçaleres HTTP. FastAPIInstrumentor extreu aquest context quan el servei especialitzat rep la petició. D'aquesta manera els spans dels tres Pods formen part d'una mateixa traça, en lloc de tres traces independents.
+- `trace_model()` registra les crides al LLM (`llm.chat`), la durada i els tokens disponibles.
+- `trace_tool()` registra l'execució de les eines (`tool.<nom>`).
+- Les delegacions HTTP del supervisor es registren com `http.delegate.flight` i `http.delegate.weather`.
+
+Quan el supervisor consulta els altres agents, els envia també la informació de la traça mitjançant les capçaleres HTTP. Així, les operacions dels tres agents comparteixen el mateix Trace ID i es poden consultar juntes a Tempo.
+
+Exemple simplificat de la jerarquia d'una petició conjunta:
 
 ```text
 Trace ID compartit
@@ -76,21 +101,26 @@ Trace ID compartit
    └─ llm.chat
 ```
 
-Es tracta d'un esquema simplificat: la instrumentació HTTP també pot generar spans interns de recepció i enviament. L'ordre real i el nombre d'operacions s'han de comprovar a Tempo. Els atributs de tokens utilitzats en els dashboards són `gen_ai.usage.input_tokens`, `gen_ai.usage.output_tokens` i `agent.usage.total_tokens`. Només es registren si el model retorna aquesta informació.
-
-Els agents envien les traces a `http://host.docker.internal:4318/v1/traces`. El tercer exemple també envia mètriques d'inferència a `/v1/metrics`, que s'estudien a l'apartat 9.4. La configuració de mostreig és ALWAYS_ON en aquesta demostració. En un entorn de producció caldria valorar el cost i la política de mostreig.
+L'ordre i el nombre de spans poden variar segons la petició. Els agents envien les traces a `http://host.docker.internal:4318/v1/traces`. Les mètriques d'inferència s'estudien a l'apartat 9.4.
 
 ## 6.4. Consultar traces a Grafana
 
-Generar una petició conjunta des de Swagger. Copiar el `trace_id` de la resposta. Entrar a Grafana → Explore → Tempo. Seleccionar Trace ID, enganxar l'identificador i executar la consulta. La vista mostra la durada total, els serveis implicats i la jerarquia dels spans. Es pot desplegar cada span per veure els atributs, els tokens i la durada.
+1. Enviar una petició conjunta des de [Swagger](http://localhost:8003/docs).
+2. Copiar el `trace_id` que apareix a la resposta.
+3. A Grafana, entrar a Explore → Tempo.
+4. Seleccionar Trace ID, enganxar l'identificador i executar la consulta.
 
-Per buscar totes les peticions del supervisor, seleccionar el mode TraceQL:
+Es mostrarà la traça completa, amb els agents implicats, la durada i els spans de cada operació. Desplegant un span es poden consultar els seus atributs i, quan estan disponibles, els tokens utilitzats.
+
+També podem buscar traces amb **TraceQL**, el llenguatge de consulta de Tempo.
+
+**Consultar les peticions del supervisor:**
 
 ```traceql
 { resource.service.name = "supervisor-agent" && span:name = "POST /chat" }
 ```
 
-Per buscar les crides al model:
+**Consultar les crides al LLM dels tres agents:**
 
 ```traceql
 { span:name = "llm.chat" && resource.service.name =~ "supervisor-agent|flight-agent|weather-agent" }
@@ -98,103 +128,133 @@ Per buscar les crides al model:
 
 ## 6.5. Dashboard 1: Multi-Agent Kubernetes Observability
 
-Es pot importar directament el [JSON original](../code/src/03-multi-agent-observability/dashboards/Multi-Agent%20Kubernetes%20Observability.json) amb els 12 panells, o seguir els passos següents per construir-lo manualment.
+Aquest dashboard permet veure les peticions, els temps de resposta, els tokens, les eines executades i el recorregut de cada petició pels agents.
 
-Crear un dashboard a Dashboards → New → New dashboard. Anomenar-lo `Multi-Agent Kubernetes Observability`, seleccionar Tempo com a font de dades dels panells i un interval inicial de 5 o 15 minuts. Per als indicadors agregats de TraceQL Metrics seleccionar el tipus de consulta Instant. Per a la taula de traces, el mode de cerca TraceQL. Per als panells de traça seleccionada, el tipus Trace ID.
+Es pot importar el [JSON original de 12 panells](../code/src/03-multi-agent-observability/dashboards/Multi-Agent%20Kubernetes%20Observability.json) o crear-lo manualment a Dashboards → New → New dashboard.
 
-| Panell                                      | Visualització / informació               |
-| ------------------------------------------- | ---------------------------------------- |
-| Total Requests                              | Stat: peticions HTTP al supervisor.      |
-| Average Response Time                       | Stat: durada mitjana de POST /chat.      |
-| LLM calls                                   | Stat: crides al model dels tres agents.  |
-| Total Tokens / Input Tokens / Output Tokens | Tres Stats: volum de tokens.             |
-| Average Response Time by Agent              | Bar gauge: latència HTTP per servei.     |
-| Tokens by Agent                             | Bar gauge: tokens per servei.            |
-| Tool Executions                             | Bar gauge: execucions de cada eina.      |
-| Request Traces                              | Taula: Trace ID, inici, servei i durada. |
-| Agent Execution Graph                       | Node graph de la traça seleccionada.     |
-| Selected Trace                              | Vista de la traça amb els seus spans.    |
+### Configuració general
 
-Crear una variable de tipus Text box amb Name `TraceId`, Label `Selected Trace` i valor inicial buit. Als panells Agent Execution Graph i Selected Trace utilitzar `${TraceId}` com a identificador. Al node graph, el JSON original utilitza el filtre següent amb Keep hierarchy activat i Span pruning desactivat. Això permet filtrar la visualització sense eliminar les traces originals.
+- Nom: `Multi-Agent Kubernetes Observability`.
+- Font de dades: Tempo.
+- Interval inicial: Last 5 minutes o Last 15 minutes.
+- Tipus de consulta: Instant per als indicadors agregats (TraceQL Metrics), TraceQL per a la taula de traces i Trace ID per als dos panells de traça seleccionada.
 
-```traceql
-{ span:name !~ ".*http receive|.*http send" }
-```
+Crear a Dashboard settings → Variables una variable de tipus Text box amb Name `TraceId`, Label `Selected Trace` i valor inicial buit. Aquesta variable permet seleccionar la petició que volem analitzar.
 
-La transformació Filter fields by name conserva els camps de la traça (`Trace traceID`, `Trace spanID`, `Trace parentSpanID`, `Trace operationName`, `Trace serviceName`, `Trace duration`, etc.) i els del graf (`id`, `title`, `subtitle`, `target`, `source`), però no els camps estadístics del graf. La disposició és Layered. El panell Selected Trace utilitza la visualització Traces, sense aquest filtre. A Request Traces, la transformació Organize fields amaga el camp `nested`.
+### Panells del dashboard
 
-Per crear enllaços des de la taula de traces, afegir un Data link al camp Trace ID que apunti al mateix dashboard amb la variable `var-TraceId` i el valor de la cel·la (`${__value.raw}`). Es pot conservar l'interval temporal amb les variables de temps de Grafana. El UID i l'URL depenen del dashboard importat. Cal revisar-los. L'enllaç personalitzat exportat és:
+**1. Total Requests — Stat**
 
-```text
-/d/ad46jzj/multi-agent-kubernetes-observability?from=${__from}&to=${__to}&timezone=browser&var-TraceId=${__value.raw}
-```
-
-Si el UID canvia en importar el dashboard, cal substituir `ad46jzj` pel UID nou. Els enllaços a Tempo també permeten obrir directament la traça a Explore.
-
-Les consultes següents provenen del JSON exportat del dashboard. Les durades s'han de configurar amb la unitat adequada a la resposta de Tempo. El resultat del dashboard original es mostra en segons. Per als tokens i recomptes s'utilitzen enters sense unitat. Els sis Stats exportats tenen Graph mode Area i Last (not null), els tres Bar gauges són horitzontals amb Display mode Basic.
-
-**Request Traces**
-
-```traceql
-{ resource.service.name = "supervisor-agent" && span:name = "POST /chat" }
-```
-
-**Tool Executions**
-
-```traceql
-{ span:name =~ "tool[.].*" && resource.service.name =~ "supervisor-agent|flight-agent|weather-agent" } | count_over_time() by (span:name)
-```
-
-**Total Requests**
+Nombre de peticions rebudes pel supervisor.
 
 ```traceql
 { resource.service.name = "supervisor-agent" && span:name = "POST /chat" } | count_over_time()
 ```
 
-**Average Response Time**
+**2. Average Response Time — Stat**
+
+Temps mitjà de resposta del supervisor (segons).
 
 ```traceql
 { resource.service.name = "supervisor-agent" && span:name = "POST /chat" } | avg_over_time(span:duration)
 ```
 
-**LLM calls**
+**3. LLM calls — Stat**
+
+Nombre de crides al model dels tres agents.
 
 ```traceql
 { span:name = "llm.chat" && resource.service.name =~ "supervisor-agent|flight-agent|weather-agent" } | count_over_time()
 ```
 
-**Total Tokens**
+**4. Total Tokens — Stat**
+
+Nombre total de tokens utilitzats.
 
 ```traceql
 { span:name = "llm.chat" && resource.service.name =~ "supervisor-agent|flight-agent|weather-agent" } | sum_over_time(span.agent.usage.total_tokens)
 ```
 
-**Input Tokens**
+**5. Input Tokens — Stat**
+
+Nombre de tokens enviats al model.
 
 ```traceql
 { span:name = "llm.chat" && resource.service.name =~ "supervisor-agent|flight-agent|weather-agent" } | sum_over_time(span.gen_ai.usage.input_tokens)
 ```
 
-**Output Tokens**
+**6. Output Tokens — Stat**
+
+Nombre de tokens generats pel model.
 
 ```traceql
 { span:name = "llm.chat" && resource.service.name =~ "supervisor-agent|flight-agent|weather-agent" } | sum_over_time(span.gen_ai.usage.output_tokens)
 ```
 
-**Tokens by Agent**
+**7. Average Response Time by Agent — Bar gauge**
 
-```traceql
-{ span:name = "llm.chat" && resource.service.name =~ "supervisor-agent|flight-agent|weather-agent" } | sum_over_time(span.agent.usage.total_tokens) by (resource.service.name)
-```
-
-**Average Response Time by Agent**
+Temps mitjà de resposta HTTP de cada agent (segons).
 
 ```traceql
 { span:name = "POST /chat" && resource.service.name =~ "supervisor-agent|flight-agent|weather-agent" } | avg_over_time(span:duration) by (resource.service.name)
 ```
 
-El fitxer `Multi-Agent Kubernetes Observability.json` disponible a `dashboards/` permet importar la configuració original en comptes de crear tots els panells manualment. En importar-lo, seleccionar o verificar la font de dades Tempo i revisar els Data links. Les consultes TraceQL Metrics requereixen que la instància de Tempo admeti aquesta funcionalitat.
+**8. Tokens by Agent — Bar gauge**
+
+Permet comparar el consum de tokens dels tres agents.
+
+```traceql
+{ span:name = "llm.chat" && resource.service.name =~ "supervisor-agent|flight-agent|weather-agent" } | sum_over_time(span.agent.usage.total_tokens) by (resource.service.name)
+```
+
+**9. Tool Executions — Bar gauge**
+
+Nombre de vegades que s'ha executat cada eina.
+
+```traceql
+{ span:name =~ "tool[.].*" && resource.service.name =~ "supervisor-agent|flight-agent|weather-agent" } | count_over_time() by (span:name)
+```
+
+Als sis primers panells, seleccionar Last (not null) i Graph mode Area. Als tres Bar gauges, seleccionar orientació horitzontal i Display mode Basic. Mostrar els recomptes i tokens com a enters i les durades amb la unitat de temps adequada (segons a l'export original).
+
+**10. Request Traces — Table**
+
+Mostra les peticions del supervisor amb el Trace ID, l'hora d'inici, el servei i la durada.
+
+```traceql
+{ resource.service.name = "supervisor-agent" && span:name = "POST /chat" }
+```
+
+Amb la transformació Organize fields es pot amagar el camp `nested`.
+
+Per seleccionar una traça clicant sobre el seu identificador, afegir un Data link al camp Trace ID. L'enllaç original és:
+
+```text
+/d/ad46jzj/multi-agent-kubernetes-observability?from=${__from}&to=${__to}&timezone=browser&var-TraceId=${__value.raw}
+```
+
+Si el dashboard té un UID diferent, substituir `ad46jzj` pel seu UID. Això actualitza la variable `TraceId` i els dos panells següents.
+
+**11. Agent Execution Graph — Node graph**
+
+Representa gràficament les operacions de la petició seleccionada. Seleccionar Trace ID i introduir `${TraceId}`. Per evitar mostrar spans interns d'HTTP, aplicar el filtre següent:
+
+```traceql
+{ span:name !~ ".*http receive|.*http send" }
+```
+
+Activar Keep hierarchy, desactivar Span pruning i seleccionar la disposició Layered. La transformació Filter fields by name del JSON original conserva els camps de la traça i els necessaris per al graf; es pot reutilitzar important el dashboard.
+
+**12. Selected Trace — Traces**
+
+Mostra la traça completa en forma de línia temporal. Seleccionar Trace ID i introduir `${TraceId}`, sense el filtre anterior. Permet veure la durada i els atributs dels spans.
+
+Les consultes agregades necessiten una versió de Tempo compatible amb TraceQL Metrics. Si s'importa el JSON original, comprovar la font de dades Tempo i que els enllaços de la taula funcionin.
+
+### Resultat
 
 ![Dashboard de traces, tokens i eines.](img/observabilitat.png)
 
-En aquesta captura s'observa una petició de 19,09 s, sis crides al LLM i 3.812 tokens (3.370 d'entrada i 442 de sortida). Les quatre eines s'han executat una vegada. El temps del supervisor inclou les operacions dels especialistes: no s'han de sumar les durades dels tres serveis com si fossin independents.
+En aquesta prova s'observa una petició de 19,09 s, sis crides al LLM i 3.812 tokens (3.370 d'entrada i 442 de sortida). Les quatre eines s'han executat una vegada.
+
+El temps del supervisor ja inclou les operacions dels especialistes. Per tant, no s'han de sumar les durades dels tres agents per calcular el temps total de resposta.
