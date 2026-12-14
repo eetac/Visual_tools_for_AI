@@ -1,10 +1,12 @@
 # 7. Mètriques de Kubernetes, recursos, escalat i HPA
 
+En aquest apartat veurem com monitoritzar la CPU, la memòria i l'estat dels Pods des de Grafana. També comprovarem com Kubernetes pot repartir les peticions, recuperar Pods eliminats i ajustar automàticament el nombre de rèpliques.
+
 ## 7.1. Metrics Server i recursos
 
-Kubernetes necessita mètriques de recursos per executar `kubectl top` i un HPA basat en CPU. Metrics Server obté aquestes dades del kubelet i les exposa mitjançant l'API metrics.k8s.io. És diferent de Prometheus, ja que el seu objectiu és oferir mesures recents als components de Kubernetes, no crear un historial de monitorització.
+Metrics Server permet consultar el consum actual de CPU i memòria amb `kubectl top`. Kubernetes també utilitza aquestes dades per escalar automàticament els agents. Prometheus, en canvi, permet guardar i consultar l'evolució de les mètriques al llarg del temps.
 
-Instal·lació de referència per a un clúster local compatible:
+**Instal·lació (macOS, Linux i Windows):**
 
 ```bash
 kubectl apply -f https://github.com/kubernetes-sigs/metrics-server/releases/latest/download/components.yaml
@@ -14,9 +16,11 @@ kubectl top nodes
 kubectl top pods
 ```
 
-Si a Docker Desktop apareixen errors de certificats del kubelet perquè el certificat no és vàlid per a l'adreça IP emprada, es pot aplicar el següent ajust exclusivament al clúster de laboratori. Revisar abans els arguments actuals per no afegir el mateix argument dues vegades.
+### Solució als errors de certificats
 
-**macOS i Linux (zsh/bash)**
+Si Metrics Server no funciona a Docker Desktop per un error de certificat del kubelet, aplicar l'ajust següent. Primer cal comprovar que `--kubelet-insecure-tls` no estigui ja configurat. Si no hi ha cap error, no cal fer aquest pas.
+
+**macOS i Linux (zsh/bash):**
 
 ```bash
 kubectl -n kube-system get deployment metrics-server \
@@ -28,7 +32,7 @@ kubectl rollout status deployment/metrics-server -n kube-system
 kubectl top pods
 ```
 
-**Windows (PowerShell 7)**
+**Windows (PowerShell 7):**
 
 ```powershell
 kubectl -n kube-system get deployment metrics-server `
@@ -43,15 +47,26 @@ kubectl rollout status deployment/metrics-server -n kube-system
 kubectl top pods
 ```
 
-L'opció desactiva la verificació del certificat del kubelet (no és apropiat fer això per a producció). Si l'API de mètriques no està disponible durant els primers instants, comprovar `kubectl logs -n kube-system deployment/metrics-server --tail=50` i l'estat de l'APIService.
+Aquest ajust desactiva la verificació del certificat del kubelet i només és adequat per a l'entorn local de la pràctica. Si les mètriques continuen sense aparèixer, consultar els logs:
 
-En els tres agents de la versió final, 100m de CPU equival a 0,1 nucli i 500m a 0,5 nuclis. Els requests indiquen recursos reservats a efectes de planificació, els limits fixen els màxims permesos. La CPU pot ser limitada pel runtime i superar el límit de memòria pot provocar la terminació del contenidor. L'HPA basat en CPU utilitza els requests com a referència, no els limits.
+```bash
+kubectl logs -n kube-system deployment/metrics-server --tail=50
+```
+
+### Recursos dels agents
+
+Als manifests dels agents es defineixen dos valors:
+
+- **Requests:** recursos que Kubernetes té en compte per assignar els Pods als nodes.
+- **Limits:** recursos màxims que pot utilitzar el contenidor. Superar el límit de memòria pot provocar que s'aturi.
+
+En aquesta pràctica, el request de CPU és de 100m (0,1 nuclis) i el limit és de 500m (0,5 nuclis). L'HPA utilitza el request com a referència.
 
 ## 7.2. Collector de mètriques de Pods
 
-El manifest `k8s/otel-k8s-metrics.yaml` defineix un ServiceAccount, permisos RBAC de lectura de nodes/stats, un ConfigMap i un DaemonSet amb el receptor `kubeletstats`. El Collector consulta el kubelet a `https://${env:K8S_NODE_IP}:10250` cada 15 segons. La variable K8S_NODE_IP s'obté de `status.hostIP` del Pod. S'utilitza l'autenticació ServiceAccount i, en aquest entorn local, `insecure_skip_verify: true`.
+Per visualitzar el consum de CPU i memòria a Grafana, utilitzarem el Collector definit a `k8s/otel-k8s-metrics.yaml`. Aquest Collector s'executa com a DaemonSet i recull dades dels Pods de cada node cada 15 segons. Les envia a Prometheus a través de Grafana LGTM.
 
-El processador transform afegeix les etiquetes `pod` i `namespace` als punts de dades. El processador batch agrupa dades i l'exportador otlphttp les envia a `http://host.docker.internal:4318`. El DaemonSet permet executar un Collector per node elegible i obtenir la telemetria local d'aquell node.
+Des del directori `code/src/03-multi-agent-observability/`, executar (macOS, Linux i Windows):
 
 ```bash
 kubectl apply -f k8s/otel-k8s-metrics.yaml
@@ -59,17 +74,21 @@ kubectl rollout status daemonset/otel-k8s-metrics -n kube-system
 kubectl logs daemonset/otel-k8s-metrics -n kube-system --tail=30
 ```
 
-En Grafana → Explore → Prometheus, buscar les mètriques rebudes:
+A **Grafana → Explore → Prometheus**, comprovar que arriben les mètriques:
 
 ```promql
 {__name__=~"k8s_pod_.*"}
 ```
 
-En la pràctica, les mètriques de CPU i memòria utilitzades són `k8s_pod_cpu_time_seconds_total` i `k8s_pod_memory_working_set_bytes`. La primera és un comptador acumulatiu de temps de CPU i cal calcular-ne la taxa de canvi. La segona és una mesura del conjunt de memòria activa, no tota la memòria del Mac.
+Les dues mètriques principals són `k8s_pod_cpu_time_seconds_total` (temps de CPU acumulat) i `k8s_pod_memory_working_set_bytes` (memòria activa del Pod). Per obtenir el consum de CPU cal calcular-ne la taxa de canvi.
 
 ## 7.3. Collector de l'estat del clúster
 
-Per consultar l'estat declarat i observat de Deployments i Pods s'utilitza un altre Collector. `k8s/otel-k8s-cluster.yaml` desplega una única rèplica amb el receptor `k8s_cluster`. Consulta el namespace default, amb permisos de lectura concedits mitjançant Role i RoleBinding. Afegeix etiquetes de namespace, Pod, contenidor i Deployment a les mètriques i les exporta al mateix endpoint OTLP. La rèplica única evita duplicar la recopilació d'estat del clúster.
+El segon Collector, definit a `k8s/otel-k8s-cluster.yaml`, consulta l'estat dels agents al namespace `default`. Permet saber quantes rèpliques hi ha, quins Pods estan disponibles, quins límits tenen i si s'han produït reinicis.
+
+A diferència del Collector anterior, només necessita una rèplica per consultar l'estat del clúster sense duplicar les dades.
+
+**Desplegament (macOS, Linux i Windows):**
 
 ```bash
 kubectl apply -f k8s/otel-k8s-cluster.yaml
@@ -77,83 +96,35 @@ kubectl rollout status deployment/otel-k8s-cluster -n kube-system
 kubectl logs deployment/otel-k8s-cluster -n kube-system --tail=30
 ```
 
-Consultes de comprovació a Prometheus:
+A **Grafana → Explore → Prometheus**, executar:
 
 ```promql
 {__name__=~"k8s_(deployment|container|pod_phase).*"}
 ```
 
-La pràctica utilitza `k8s_deployment_desired` i `k8s_deployment_available`, `k8s_container_cpu_limit`, `k8s_container_memory_limit_bytes`, `k8s_container_restarts` i `k8s_pod_phase`.
+Amb els dos Collectors podem veure tant els recursos consumits com l'estat dels agents.
+
+```mermaid
+flowchart LR
+    A[Kubelet] --> B[otel-k8s-metrics]
+    C[API de Kubernetes] --> D[otel-k8s-cluster]
+    B --> E[Grafana LGTM]
+    D --> E
+    E --> F[Prometheus]
+    F --> G[Grafana]
+```
+
+Els Collectors utilitzen la configuració de connexió del clúster local. La verificació TLS relaxada del kubelet al Collector de recursos també és un ajust de laboratori, no de producció.
 
 ## 7.4. Dashboard 2 — Kubernetes Infrastructure Monitoring
 
-Crear o importar el [JSON original](../code/src/03-multi-agent-observability/dashboards/Kubernetes%20Infrastructure%20Monitoring.json) de 10 panells i seleccionar Prometheus. L'interval inicial pot ser 5 o 15 minuts. Els panells de valors actuals utilitzen Instant, les sèries temporals utilitzen Range. El filtre de namespace i noms de Pods evita mostrar els components interns del clúster o l'exemple inicial aturat.
+Importar el [JSON original del dashboard](../code/src/03-multi-agent-observability/dashboards/Kubernetes%20Infrastructure%20Monitoring.json) des de **Dashboards → New → Import** i seleccionar Prometheus com a font de dades. Seleccionar un interval de 5 o 15 minuts.
 
-| Panell                          | Visualització                                         | Unitat                             |
-| ------------------------------- | ----------------------------------------------------- | ---------------------------------- |
-| Observed Agent Pods             | Stat: suma de rèpliques disponibles dels Deployments. | Pods                               |
-| Total CPU Usage                 | Stat                                                  | Mil·linuclis (m)                   |
-| Total Memory Usage              | Stat                                                  | MiB                                |
-| CPU Usage by Pod                | Time series                                           | Mil·linuclis (m)                   |
-| Memory Usage by Pod             | Time series                                           | MiB                                |
-| CPU Limit Utilization by Pod    | Gauge                                                 | % del límit                        |
-| Memory Limit Utilization by Pod | Gauge                                                 | % del límit                        |
-| Replicas by Agent               | Bar gauge                                             | Rèpliques desitjades i disponibles |
-| Container Restarts              | Stat                                                  | Reinicis                           |
-| Pod Status                      | Stat                                                  | Fase del Pod                       |
+Si es prefereix crear el dashboard manualment, afegir els deu panells següents. Utilitzar consultes Instant per als valors actuals (Stat, Gauge i Bar gauge) i Range per a les gràfiques (Time series).
 
-Les consultes següents s'han extret del JSON disponible del dashboard. La mètrica de CPU es multiplica per 1.000 per expressar-la en mil·linuclis. La memòria es divideix per 1.024² per expressar-la en MiB. Si es tria una unitat automàtica de Grafana, s'ha d'evitar una segona conversió. Els gauges de percentatge calculen la relació entre consum i límit configurat dinàmicament, no un valor fix escrit a la consulta.
+**1. Observed Agent Pods — Stat**
 
-**CPU Usage by Pod**
-
-```promql
-1000 * rate(k8s_pod_cpu_time_seconds_total{
-  namespace="default",
-  pod=~"(supervisor|flight|weather)-agent-.*"
-}[2m])
-```
-
-**Pod Status**
-
-```promql
-k8s_pod_phase{
-  namespace="default",
-  pod=~"(supervisor|flight|weather)-agent-.*"
-}
-```
-
-**Memory Usage by Pod**
-
-```promql
-k8s_pod_memory_working_set_bytes{
-  namespace="default",
-  pod=~"(supervisor|flight|weather)-agent-.*"
-} / 1024 / 1024
-```
-
-**Total CPU Usage**
-
-```promql
-sum(
-  1000 * rate(k8s_pod_cpu_time_seconds_total{
-    namespace="default",
-    pod=~"(supervisor|flight|weather)-agent-.*"
-  }[2m])
-)
-```
-
-**Total Memory Usage**
-
-```promql
-sum(
-  k8s_pod_memory_working_set_bytes{
-    namespace="default",
-    pod=~"(supervisor|flight|weather)-agent-.*"
-  }
-) / 1024 / 1024
-```
-
-**Observed Agent Pods**
+Mostra el nombre total de rèpliques disponibles dels tres agents.
 
 ```promql
 sum(
@@ -164,7 +135,57 @@ sum(
 )
 ```
 
-**CPU Limit Utilization by Pod**
+**2. Total CPU Usage — Stat**
+
+Mostra el consum total de CPU dels agents, en mil·linuclis (m).
+
+```promql
+sum(
+  1000 * rate(k8s_pod_cpu_time_seconds_total{
+    namespace="default",
+    pod=~"(supervisor|flight|weather)-agent-.*"
+  }[2m])
+)
+```
+
+**3. Total Memory Usage — Stat**
+
+Mostra la memòria activa total dels Pods, en MiB.
+
+```promql
+sum(
+  k8s_pod_memory_working_set_bytes{
+    namespace="default",
+    pod=~"(supervisor|flight|weather)-agent-.*"
+  }
+) / 1024 / 1024
+```
+
+**4. CPU Usage by Pod — Time series**
+
+Permet veure l'evolució del consum de CPU de cada Pod (m).
+
+```promql
+1000 * rate(k8s_pod_cpu_time_seconds_total{
+  namespace="default",
+  pod=~"(supervisor|flight|weather)-agent-.*"
+}[2m])
+```
+
+**5. Memory Usage by Pod — Time series**
+
+Permet veure l'evolució de la memòria activa de cada Pod (MiB).
+
+```promql
+k8s_pod_memory_working_set_bytes{
+  namespace="default",
+  pod=~"(supervisor|flight|weather)-agent-.*"
+} / 1024 / 1024
+```
+
+**6. CPU Limit Utilization by Pod — Gauge**
+
+Mostra quin percentatge del límit de CPU utilitza cada Pod.
 
 ```promql
 100 *
@@ -183,7 +204,9 @@ sum by (namespace, pod) (
 )
 ```
 
-**Memory Limit Utilization by Pod**
+**7. Memory Limit Utilization by Pod — Gauge**
+
+Mostra quin percentatge del límit de memòria utilitza cada Pod.
 
 ```promql
 100 *
@@ -202,7 +225,11 @@ sum by (namespace, pod) (
 )
 ```
 
-**Replicas by Agent**
+**8. Replicas by Agent — Bar gauge**
+
+Compara les rèpliques que Kubernetes hauria de mantenir (Desired) amb les que estan disponibles (Available).
+
+Consulta A — Desired:
 
 ```promql
 k8s_deployment_desired{
@@ -211,6 +238,8 @@ k8s_deployment_desired{
 }
 ```
 
+Consulta B — Available:
+
 ```promql
 k8s_deployment_available{
   namespace="default",
@@ -218,7 +247,9 @@ k8s_deployment_available{
 }
 ```
 
-**Container Restarts**
+**9. Container Restarts — Stat**
+
+Mostra el nombre de reinicis dels contenidors de cada Pod.
 
 ```promql
 sum by (pod) (
@@ -229,7 +260,18 @@ sum by (pod) (
 )
 ```
 
-Al panell Pod Status, el JSON original inclou els Value mappings següents:
+**10. Pod Status — Stat**
+
+Mostra l'estat de cada Pod.
+
+```promql
+k8s_pod_phase{
+  namespace="default",
+  pod=~"(supervisor|flight|weather)-agent-.*"
+}
+```
+
+Configurar els Value mappings del dashboard:
 
 | Valor | Estat     | Color          |
 | ----- | --------- | -------------- |
@@ -239,17 +281,27 @@ Al panell Pod Status, el JSON original inclou els Value mappings següents:
 | 4     | Failed    | Vermell        |
 | 5     | Unknown   | Color del text |
 
-Cal verificar que els codis coincideixin amb la versió del receptor instal·lada. Els gauges de CPU i memòria tenen mínim 0, màxim 100, dos decimals i llindars de 70 % (groc) i 90 % (vermell). Container Restarts té llindars d'1 (groc) i 3 (vermell). No són regles d'alerta automàtica.
+Aquests són els valors de l'export original. Comprovar que coincideixin amb la versió del Collector utilitzada.
 
-Les consultes per Pod utilitzen la llegenda `{{pod}}`, les de Replicas by Agent utilitzen `{{deployment}} - Desired` (A) i `{{deployment}} - Available` (B). Els Stats Total CPU Usage i Total Memory Usage no tenen unitat configurada a l'export original, però les expressions ja retornen mil·linuclis i MiB respectivament. Es pot afegir el sufix corresponent sense modificar la consulta.
+### Configuració dels panells
+
+- CPU: les consultes ja retornen mil·linuclis (m). Afegir el sufix `m`.
+- Memòria: les consultes ja retornen MiB. Seleccionar el sufix o la unitat MiB sense tornar a convertir les dades.
+- Gauges de CPU i memòria: unitat Percent (0-100), mínim 0, màxim 100, dos decimals i llindars de 70 % (groc) i 90 % (vermell).
+- Container Restarts: llindars d'1 (groc) i 3 (vermell).
+- Panells per Pod: llegenda `{{pod}}`. A Replicas by Agent, utilitzar `{{deployment}} - Desired` i `{{deployment}} - Available`.
 
 ![Dashboard d'infraestructura amb tres Pods disponibles.](img/infraestructura.png)
 
-En actualitzar els Deployments, els noms dels Pods canvien. Les gràfiques històriques poden mostrar simultàniament noms antics i nous. Això no implica necessàriament que hi hagi més Pods actius. La consulta de rèpliques disponibles del dashboard exportat permet distingir l'estat actual de les sèries històriques. El comandament `kubectl get pods` és una comprovació directa de l'estat actual.
+Quan es creen Pods nous, les gràfiques poden mostrar també els noms dels Pods antics. Això no vol dir que tots continuïn actius. Per comprovar els Pods actuals, executar `kubectl get pods`.
 
 ## 7.5. Escalat manual i balanceig de càrrega
 
-El Deployment Flight Agent es pot escalar sense modificar el codi del supervisor. Si hi ha un HPA actiu, aquest pot tornar a modificar les rèpliques. Per reproduir estrictament l'experiment manual, fer-lo abans de crear l'HPA o desactivar-lo temporalment i restaurar-lo després.
+En aquesta prova augmentarem el Flight Agent d'una a dues rèpliques per veure com es reparteixen les peticions. El supervisor continua utilitzant el mateix Service, sense haver de modificar el codi.
+
+Fer aquesta prova abans d'activar l'HPA. Si ja està actiu, es pot eliminar temporalment amb `kubectl delete hpa flight-agent` i tornar-lo a desplegar a l'apartat 7.7.
+
+**Escalar el Flight Agent (macOS, Linux i Windows):**
 
 ```bash
 kubectl scale deployment flight-agent --replicas=2
@@ -258,11 +310,11 @@ kubectl get pods -l app=flight-agent -o wide
 kubectl get endpointslices -l kubernetes.io/service-name=flight-agent
 ```
 
-Amb dues rèpliques, el Service distribueix les connexions als endpoints disponibles. No s'ha d'esperar un repartiment exactament alternat. El nom del Service no canvia, però el Pod que respon pot ser diferent. El camp `pod` de la resposta permet identificar-lo.
+Amb dues rèpliques, Kubernetes distribueix les connexions entre els Pods disponibles. El repartiment no ha de ser necessàriament igual.
 
-Per provar-ho, mantenir el port-forward del supervisor i enviar vuit peticions que només requereixin Flight Agent:
+Mantenir actiu el port-forward del supervisor (`localhost:8003`) i enviar vuit peticions. Cada resposta indica el Pod que ha atès la delegació.
 
-**macOS i Linux (zsh/bash)**
+**macOS i Linux (zsh/bash):**
 
 ```bash
 for i in {1..8}; do
@@ -273,7 +325,7 @@ for i in {1..8}; do
 done
 ```
 
-**Windows (PowerShell 7)**
+**Windows (PowerShell 7):**
 
 ```powershell
 $body = @{ mensaje = 'Calcula el tiempo de vuelo para 480 NM a 320 nudos.' } | ConvertTo-Json
@@ -284,11 +336,13 @@ $body = @{ mensaje = 'Calcula el tiempo de vuelo para 480 NM a 320 nudos.' } | C
 }
 ```
 
-En la prova seqüencial realitzada amb dues rèpliques, cinc peticions van ser ateses per un Pod i tres per l'altre, sense errors. Per provar dues peticions simultànies de manera reproduïble, es pot utilitzar el procediment de l'apartat 10. Les peticions han d'acabar abans de canviar el nombre de rèpliques.
+A la prova realitzada, un Pod va atendre cinc peticions i l'altre tres, sense errors. Esperar que acabin totes les peticions abans de canviar el nombre de rèpliques. A l'[apartat 10](10_proves_rendiment.md) es presenten altres proves de rendiment amb peticions concurrents.
 
 ## 7.6. Self-healing
 
-Amb dues rèpliques actives, identificar un dels Pods del Flight Agent i eliminar-lo. Cal utilitzar el nom que apareix a l'equip, no un nom històric.
+Kubernetes pot recuperar automàticament un Pod quan s'elimina o falla. Per comprovar-ho, mantenir dues rèpliques del Flight Agent i eliminar-ne un dels Pods.
+
+**macOS, Linux i Windows:**
 
 ```bash
 kubectl get pods -l app=flight-agent
@@ -296,7 +350,9 @@ kubectl delete pod NOM_DEL_POD
 kubectl get pods -l app=flight-agent -w
 ```
 
-El Deployment manté l'estat desitjat i crea automàticament un Pod substitut. El Service deixa de dirigir noves connexions al Pod eliminat quan s'actualitzen els endpoints. Una petició que estigués en curs al Pod eliminat podria fallar, l'autorecuperació no garanteix que no es perdi cap petició. A la pràctica es va observar la creació d'un Pod nou i la recuperació de les rèpliques. Després, tornar a una rèplica:
+Substituir `NOM_DEL_POD` pel nom que apareix a la primera ordre. Kubernetes crearà un Pod nou per recuperar les dues rèpliques. Una petició que s'estigués executant al Pod eliminat podria fallar.
+
+Quan el Pod nou estigui en estat Running i preparat, prémer Ctrl+C per sortir de la visualització i tornar a una rèplica:
 
 ```bash
 kubectl scale deployment flight-agent --replicas=1
@@ -305,9 +361,20 @@ kubectl rollout status deployment/flight-agent
 
 ## 7.7. Horizontal Pod Autoscaler (HPA)
 
-Un HPA ajusta automàticament el nombre de rèpliques per aproximar una mètrica a l'objectiu configurat. En aquesta pràctica s'ha utilitzat la CPU del Flight Agent amb un objectiu del 50 % del request, mínim d'una rèplica i màxim de tres. Com que el request és 100m, l'objectiu correspon a uns 50m de CPU per Pod de mitjana. No és el 50 % de tota la CPU del Mac ni del límit de 500m.
+L'HPA permet augmentar o reduir automàticament el nombre de rèpliques d'un agent segons la càrrega de treball.
 
-La relació bàsica és `rèpliques desitjades = ceil(rèpliques actuals × mètrica actual / mètrica objectiu)`, subjecta a toleràncies, límits i estabilització. En el projecte es conserva el manifest `k8s/flight-agent-hpa.yaml`:
+En aquesta pràctica, l'HPA del Flight Agent està configurat amb:
+
+| Paràmetre          | Valor            |
+| ------------------ | ---------------- |
+| Agent              | Flight Agent     |
+| Mínim de rèpliques | 1                |
+| Màxim de rèpliques | 3                |
+| Objectiu de CPU    | 50 % del request |
+
+Com que el request és de 100m, l'objectiu correspon a un consum mitjà de 50m per Pod. No representa el 50 % de tota la CPU de l'ordinador.
+
+Aquesta configuració ja està definida al fitxer `k8s/flight-agent-hpa.yaml`:
 
 ```yaml
 apiVersion: autoscaling/v2
@@ -331,15 +398,27 @@ spec:
           averageUtilization: 50
 ```
 
+**Desplegar i comprovar l'HPA (macOS, Linux i Windows):**
+
 ```bash
 kubectl apply -f k8s/flight-agent-hpa.yaml
 kubectl get hpa
 kubectl describe hpa flight-agent
 ```
 
-Per demostrar l'escalat sense generar inferències contínuament, es va executar una càrrega artificial de CPU durant 90 segons al contenidor del Flight Agent. No és una càrrega representativa de l'ús real de l'LLM, ja que permet comprovar el mecanisme de l'HPA. En una terminal observar `kubectl get hpa -w` i, en una altra:
+### Prova d'escalat automàtic
 
-**macOS i Linux (zsh/bash)**
+Per comprovar que funciona, generarem càrrega artificial de CPU durant 90 segons al Flight Agent. No cal enviar peticions contínuament al model d'IA.
+
+En una terminal, observar els canvis en temps real:
+
+```bash
+kubectl get hpa -w
+```
+
+En una altra terminal, executar la prova segons el sistema operatiu:
+
+**macOS i Linux (zsh/bash):**
 
 ```bash
 kubectl exec -i deployment/flight-agent -- python - <<'PY'
@@ -350,7 +429,7 @@ while time.monotonic() < end:
 PY
 ```
 
-**Windows (PowerShell 7)**
+**Windows (PowerShell 7):**
 
 ```powershell
 @'
@@ -361,6 +440,13 @@ while time.monotonic() < end:
 '@ | kubectl exec -i deployment/flight-agent -- python -
 ```
 
-A la prova, Kubernetes va augmentar les rèpliques fins a tres i posteriorment va tornar a una quan la càrrega va disminuir. L'escalat descendent no és immediat a causa de la finestra d'estabilització. Els esdeveniments SuccessfulRescale es poden comprovar amb `kubectl describe hpa flight-agent`. Quan s'aplica un HPA declaratiu sobre un creat imperativament pot aparèixer un avís de last-applied-configuration. Una vegada aplicat, es pot validar amb `kubectl apply -f k8s/flight-agent-hpa.yaml --dry-run=server`.
+En la prova realitzada, Kubernetes va augmentar el nombre de rèpliques fins a tres i, quan va disminuir la càrrega, va tornar a una. La reducció no és immediata.
 
-Els Pods tenen poca càrrega de CPU quan esperen la resposta del servidor Ollama. Per tant, un HPA basat només en CPU dels agents no necessàriament detecta la saturació del servidor d'inferència extern. Aquest punt es recupera a les conclusions de rendiment.
+També podem consultar els esdeveniments d'escalat i comprovar el nombre de Pods:
+
+```bash
+kubectl describe hpa flight-agent
+kubectl get pods -l app=flight-agent
+```
+
+Aquesta prova demostra el funcionament de l'HPA amb càrrega artificial. En una aplicació real, els agents poden estar esperant la resposta d'Ollama sense consumir gaire CPU. Per això, augmentar les rèpliques no garanteix que el sistema d'IA respongui més ràpid. Ho comprovarem a l'apartat 10.
