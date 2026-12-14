@@ -37,7 +37,9 @@ El supervisor no calcula directament el temps de vol ni genera dades meteorològ
 
 ## 5.2. Fitxers i desplegament
 
-Al directori `code/src/03-multi-agent-observability/` es troben els fitxers del tercer exemple. A partir d'aquest punt es treballa amb el mateix projecte. Primer es despleguen els tres agents, després s'estudien les traces, les mètriques de Kubernetes, els logs i el rendiment d'Ollama. El codi ja incorpora la instrumentació de totes aquestes etapes. Cada apartat explica la configuració i les comprovacions corresponents, sense exigir imatges intermèdies. Abans de construir i desplegar el sistema, preparar Grafana LGTM seguint l'[apartat 6.2](06_opentelemetry_grafana.md#62-installació-de-grafana-lgtm) i tornar aquí.
+Al directori code/src/03-multi-agent-observability/ es troben tots els fitxers del tercer exemple. A partir d'aquest punt es treballarà amb el mateix projecte per estudiar les traces, les mètriques, els logs i el rendiment d'Ollama.
+
+Abans de desplegar els agents, preparar Grafana LGTM seguint l'[apartat 6.2](06_opentelemetry_grafana.md#62-installació-de-grafana-lgtm) i tornar a aquest apartat.
 
 ```text
 03-multi-agent-observability/
@@ -66,18 +68,7 @@ Al directori `code/src/03-multi-agent-observability/` es troben els fitxers del 
 
 `main.py` i `agent.py` es conserven com a punt d'entrada i codi de l'agent individual, reutilitzats de l'exemple 2. No es desplega l'agent individual amb els manifests del tercer exemple. El Dockerfile arrenca `main.py` per defecte, però els manifests multiagent substitueixen l'ordre d'arrencada per Uvicorn amb el mòdul `app.specialized:app` o `app.supervisor:app`. `telemetry.py` centralitza la instrumentació i `logging_config.py` defineix el format dels logs.
 
-Les dependències de la versió final són:
-
-```text
-fastapi>=0.115.12,<1
-uvicorn>=0.34.2,<1
-langchain>=1,<2
-langgraph>=1,<2
-langchain-ollama>=1,<2
-opentelemetry-sdk>=1.30,<2
-opentelemetry-exporter-otlp-proto-http>=1.30,<2
-opentelemetry-instrumentation-fastapi>=0.51b0,<1
-```
+Les dependències necessàries es troben al fitxer requirements.txt i s'instal·len automàticament quan es construeix la imatge Docker. El fitxer requirements-host.txt conté les dependències necessàries per executar el monitor d'Ollama fora de Kubernetes.
 
 En cas d'incompatibilitat, cal comprovar les versions instal·lades dins de la imatge. El monitor d'Ollama utilitza les mateixes dependències d'OpenTelemetry, però s'executa en un entorn virtual del sistema host. A Linux i Windows el monitor utilitza també psutil, declarat a requirements-host.txt.
 
