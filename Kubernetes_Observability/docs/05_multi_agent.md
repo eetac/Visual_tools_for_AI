@@ -55,7 +55,6 @@ Al directori `code/src/03-multi-agent-observability/` es troben els fitxers del 
 │   ├── otel-k8s-metrics.yaml
 │   ├── otel-k8s-cluster.yaml
 │   ├── otel-k8s-logs.yaml
-│   ├── otel-k8s-logs-containerd.yaml
 │   └── flight-agent-hpa.yaml
 ├── dashboards/
 ├── Dockerfile
