@@ -481,7 +481,7 @@ Per als Time series, utilitzar línies de 2 px, mínim 0 i no connectar valors n
 
 Fer diverses peticions al supervisor i observar els canvis a les gràfiques. Si apareix `No data` o `NaN`, generar més peticions i comprovar que les mètriques arriben. No s'han de substituir les dades absents per zeros.
 
-![Dashboard d'Ollama: estat, CPU i memòria durant les proves.](img/ollama-recursos.png)
+![Dashboard d'Ollama: estat, CPU i memòria durant les proves.](img/ollama_recursos.png)
 
 ![Dashboard d'Ollama: temps d'inferència, velocitat i etapes.](img/ollama-detall.png)
 
