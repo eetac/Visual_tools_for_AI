@@ -192,10 +192,6 @@ A Grafana, entrar a **Connections → Data sources → Loki → Derived fields**
 
 Prémer **Save & test**. A Explore → Loki, obrir un log en JSON i clicar **View trace in Tempo**. Grafana utilitza el Trace ID del log per obrir la traça corresponent.
 
-![Correlació Loki → Tempo: log i traça amb el mateix identificador.](img/correlacio.png)
-
-En aquesta prova, la traça dura 19,55 s, conté 24 spans i hi participen els tres agents. Les dues delegacions es completen sense errors.
-
 ## 8.5. Correlació Tempo → Loki
 
 També podem fer el recorregut invers: obrir una traça i consultar tots els logs associats a la petició.
@@ -220,9 +216,13 @@ Al camp **Query**, enganxar:
 
 Prémer **Save & test**. A Explore → Tempo, obrir una traça i clicar **Related logs** des del span principal del supervisor. Es mostraran els logs dels tres agents associats al mateix Trace ID.
 
-![Correlació Tempo → Loki: 32 registres filtrats automàticament.](img/correlacio-inversa.png)
+La figura següent mostra la correlació entre Loki i Tempo. A l'esquerra es poden veure els logs de la petició i, a la dreta, la traça corresponent.
 
-Aquesta configuració es fa una sola vegada a Grafana i no forma part del JSON del dashboard.
+![Correlació entre Loki i Tempo.](img/correlacio.png)
+
+En aquesta prova, la traça té una durada de 20.2 s, conté 24 spans i hi participen els tres agents. Mitjançant el Trace ID es poden consultar els 32 logs associats a la mateixa petició.
+
+La configuració de les dues correlacions es fa una sola vegada a Grafana i no forma part del JSON del dashboard.
 
 ## 8.6. Dashboard 3 — Multi-Agent Kubernetes Logging
 
@@ -401,7 +401,7 @@ Als quatre panells de logs, activar Show time, Wrap lines i Enable log details. 
 
 ![Dashboard de logs amb una petició completada i zero errors.](img/logging.png)
 
-![Detall dels panells de delegacions, logs i traça seleccionada.](img/logging-detall.png)
+![Detall dels panells de delegacions, logs i traça seleccionada.](img/logging2.png)
 
 En aquesta prova es van obtenir 32 logs, zero errors i una petició completada.
 
