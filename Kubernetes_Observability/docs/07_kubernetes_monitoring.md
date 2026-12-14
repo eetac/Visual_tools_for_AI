@@ -292,6 +292,7 @@ Aquests són els valors de l'export original. Comprovar que coincideixin amb la 
 - Panells per Pod: llegenda `{{pod}}`. A Replicas by Agent, utilitzar `{{deployment}} - Desired` i `{{deployment}} - Available`.
 
 ![Dashboard d'infraestructura amb tres Pods disponibles.](img/infraestructura.png)
+![Dashboard d'infraestructura amb tres Pods disponibles.](img/infraestructura2.png)
 
 Quan es creen Pods nous, les gràfiques poden mostrar també els noms dels Pods antics. Això no vol dir que tots continuïn actius. Per comprovar els Pods actuals, executar `kubectl get pods`.
 
