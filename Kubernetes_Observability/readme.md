@@ -18,7 +18,6 @@ La guia inclou exemples pràctics i instruccions per a macOS, Linux i Windows (P
 9. [Monitorització del servidor Ollama i de les inferències](./docs/09_ollama_monitoring.md)
 10. [Proves de rendiment i resultats](./docs/10_proves_rendiment.md)
 11. [Execució completa, aturada i resolució de problemes](./docs/11_execucio_i_resolucio_problemes.md)
-12. [Documentació de referència](./docs/12_conclusions.md)
 
 ## Exemples pràctics
 
