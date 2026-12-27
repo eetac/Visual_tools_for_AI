@@ -1,0 +1,113 @@
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: otel-k8s-metrics
+  namespace: kube-system
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: otel-k8s-metrics
+rules:
+  - apiGroups: [""]
+    resources: ["nodes/stats"]
+    verbs: ["get", "list", "watch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: otel-k8s-metrics
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: otel-k8s-metrics
+subjects:
+  - kind: ServiceAccount
+    name: otel-k8s-metrics
+    namespace: kube-system
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: otel-k8s-metrics
+  namespace: kube-system
+data:
+  collector.yaml: |
+    receivers:
+      kubeletstats:
+        collection_interval: 15s
+        auth_type: serviceAccount
+        endpoint: "https://${env:K8S_NODE_IP}:10250"
+        # Local Docker Desktop only: kubelet certificate lacks an IP SAN.
+        insecure_skip_verify: true
+        metric_groups: [pod]
+        metrics:
+          k8s.pod.cpu.usage:
+            enabled: true
+          k8s.pod.memory.working_set:
+            enabled: true
+    processors:
+      transform:
+        error_mode: ignore
+        metric_statements:
+          - context: datapoint
+            statements:
+              - set(attributes["pod"], resource.attributes["k8s.pod.name"]) where resource.attributes["k8s.pod.name"] != nil
+              - set(attributes["namespace"], resource.attributes["k8s.namespace.name"]) where resource.attributes["k8s.namespace.name"] != nil
+      batch:
+        timeout: 5s
+    exporters:
+      otlphttp:
+        endpoint: http://host.docker.internal:4318
+      debug:
+        verbosity: basic
+    service:
+      pipelines:
+        metrics:
+          receivers: [kubeletstats]
+          processors: [transform, batch]
+          exporters: [otlphttp, debug]
+---
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: otel-k8s-metrics
+  namespace: kube-system
+spec:
+  selector:
+    matchLabels:
+      app: otel-k8s-metrics
+  template:
+    metadata:
+      labels:
+        app: otel-k8s-metrics
+    spec:
+      serviceAccountName: otel-k8s-metrics
+      tolerations:
+        - key: node-role.kubernetes.io/control-plane
+          operator: Exists
+          effect: NoSchedule
+      containers:
+        - name: collector
+          image: otel/opentelemetry-collector-contrib:0.140.0
+          args: ["--config=/etc/otel/collector.yaml"]
+          env:
+            - name: K8S_NODE_IP
+              valueFrom:
+                fieldRef:
+                  fieldPath: status.hostIP
+          resources:
+            requests:
+              cpu: 50m
+              memory: 64Mi
+            limits:
+              cpu: 500m
+              memory: 256Mi
+          volumeMounts:
+            - name: config
+              mountPath: /etc/otel
+              readOnly: true
+      volumes:
+        - name: config
+          configMap:
+            name: otel-k8s-metrics

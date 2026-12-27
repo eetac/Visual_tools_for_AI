@@ -10,7 +10,7 @@ This manual introduces the concepts and tools used to build applications with la
 4. [RAG (Retrieval-Augmented Generation)](./docs/04_rag.md)
 5. [Vector databases](./docs/04.1_vector_databases.md)
 6. [MCP (Model Context Protocol)](./docs/05_MCP.md)
-7. [Observability with Opik and Opentelemetry and application examples](./docs/06_observalility.md)
+7. [Observability with Opik and Opentelemetry and application examples](./docs/06_observability.md)
 8. [Hermes](./docs/07_hermes.md) — document pending content
 9. [Examples](./docs/08_examples.md)
 
@@ -56,11 +56,11 @@ Describes the MCP protocol and its client-server architecture: host, client, and
 
 Enter traces, spans, conversations, and metrics like latency, token consumption, and errors. It explains the configuration of Opik and the configuration of Opentelemetry (+ grafana) and the query of logs, dashboards and detailed traces. And the same for LangSmith.
 
-**Document:** [06_observalility.md](./docs/06_observalility.md)
+**Document:** [06_observability.md](./docs/06_observability.md)
 
 ### 8. Hermes
 
-The file intended for this topic has no content yet. The integration with Hermes to generate weekly menu proposals, validate them with Python, and use recipes retrieved from Weaviate is currently described in [example 10 of the observability document](./docs/06_observalility.md).
+The file intended for this topic has no content yet. The integration with Hermes to generate weekly menu proposals, validate them with Python, and use recipes retrieved from Weaviate is currently described in [example 10 of the observability document](./docs/06_observability.md).
 
 **Document:** [07_hermes.md](./docs/07_hermes.md)
 

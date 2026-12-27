@@ -1,0 +1,115 @@
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: otel-k8s-cluster
+  namespace: kube-system
+---
+# Read-only access to the namespace where the agents run.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: otel-k8s-cluster
+  namespace: default
+rules:
+  - apiGroups: [""]
+    resources: [events, pods, pods/status, replicationcontrollers, replicationcontrollers/status, resourcequotas, services, persistentvolumeclaims]
+    verbs: [get, list, watch]
+  - apiGroups: [apps]
+    resources: [daemonsets, deployments, replicasets, statefulsets]
+    verbs: [get, list, watch]
+  - apiGroups: [extensions]
+    resources: [daemonsets, deployments, replicasets]
+    verbs: [get, list, watch]
+  - apiGroups: [batch]
+    resources: [jobs, cronjobs]
+    verbs: [get, list, watch]
+  - apiGroups: [autoscaling]
+    resources: [horizontalpodautoscalers]
+    verbs: [get, list, watch]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: otel-k8s-cluster
+  namespace: default
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: otel-k8s-cluster
+subjects:
+  - kind: ServiceAccount
+    name: otel-k8s-cluster
+    namespace: kube-system
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: otel-k8s-cluster
+  namespace: kube-system
+data:
+  config.yaml: |
+    receivers:
+      k8s_cluster:
+        auth_type: serviceAccount
+        namespaces: [default]
+        collection_interval: 15s
+    processors:
+      transform:
+        metric_statements:
+          - context: datapoint
+            statements:
+              - set(datapoint.attributes["namespace"], resource.attributes["k8s.namespace.name"]) where resource.attributes["k8s.namespace.name"] != nil
+              - set(datapoint.attributes["pod"], resource.attributes["k8s.pod.name"]) where resource.attributes["k8s.pod.name"] != nil
+              - set(datapoint.attributes["container"], resource.attributes["k8s.container.name"]) where resource.attributes["k8s.container.name"] != nil
+              - set(datapoint.attributes["deployment"], resource.attributes["k8s.deployment.name"]) where resource.attributes["k8s.deployment.name"] != nil
+      batch: {}
+    exporters:
+      otlphttp:
+        endpoint: http://host.docker.internal:4318
+      debug:
+        verbosity: basic
+    service:
+      pipelines:
+        metrics:
+          receivers: [k8s_cluster]
+          processors: [transform, batch]
+          exporters: [otlphttp, debug]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: otel-k8s-cluster
+  namespace: kube-system
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: otel-k8s-cluster
+  template:
+    metadata:
+      labels:
+        app: otel-k8s-cluster
+    spec:
+      serviceAccountName: otel-k8s-cluster
+      containers:
+        - name: collector
+          image: otel/opentelemetry-collector-contrib:0.140.1
+          imagePullPolicy: IfNotPresent
+          args: ["--config=/etc/otel/config.yaml"]
+          resources:
+            requests:
+              cpu: 50m
+              memory: 64Mi
+            limits:
+              cpu: 500m
+              memory: 256Mi
+          volumeMounts:
+            - name: config
+              mountPath: /etc/otel
+              readOnly: true
+      volumes:
+        - name: config
+          configMap:
+            name: otel-k8s-cluster

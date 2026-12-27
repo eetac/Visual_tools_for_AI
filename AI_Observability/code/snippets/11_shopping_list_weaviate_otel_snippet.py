@@ -9,7 +9,7 @@
 # Observability data flow is performed via OTLP/HTTP to Tempo.
 # Read Snippet: Amounts, full configuration, and auxiliary functions are in the original file.
 # The final block corresponds to main() and shows how a LangGraph execution is registered.
-# Docker and dashboard configuration is explained in 06_observalility.md.
+# Docker and dashboard configuration is explained in 06_observability.md.
 # The snippet is self explanatory and not standalone executable.
 
 

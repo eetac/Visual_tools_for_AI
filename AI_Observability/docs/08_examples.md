@@ -1514,9 +1514,9 @@ These three requests allow you to observe the difference between generating the 
 **Snippet:** [Open `11_shopping_list_weaviate_otel_snippet.py`](../code/snippets/11_shopping_list_weaviate_otel_snippet.py)  
 **Reference Documentation:**
 
-- [Sections 6.6–6.7 — OpenTelemetry, traces, spans and RAG attributes](./06_observalility.md#66-opentelemetry).
-- [Section 6.8 — Installing Docker, Configuring OpenTelemetry, and Running on macOS, Linux, and Windows](./06_observalility.md#68-local-installation-and-connection-with-grafana).
-- [Section 6.9 — Creation of the dashboard `RAG recetas`, trace table, Node Graph and token metrics](./06_observalility.md#69-creation-and-configuration-of-the-grafana-dashboard).
+- [Sections 6.6–6.7 — OpenTelemetry, traces, spans and RAG attributes](./06_observability.md#66-opentelemetry).
+- [Section 6.8 — Installing Docker, Configuring OpenTelemetry, and Running on macOS, Linux, and Windows](./06_observability.md#68-local-installation-and-connection-with-grafana).
+- [Section 6.9 — Creation of the dashboard `RAG recetas`, trace table, Node Graph and token metrics](./06_observability.md#69-creation-and-configuration-of-the-grafana-dashboard).
 
 **What to observe in the snippet:** the initialization of the `TracerProvider`, creating spans for nodes, logging token consumption and exporting traces to Grafana via OTLP/HTTP. The snippet is self-explanatory, the full program is used to run the case study.
 
@@ -1646,7 +1646,7 @@ flowchart TD
 
 **Configuring and running the example (from the repository root):**
 
-Before running the program, you must follow [section 6.8 of `06_observalility.md`](./06_observalility.md#68-local-installation-and-connection-with-grafana). It details, **step-by-step and for macOS/Linux and Windows**, how to check Docker, build or resume the container `grafana-lgtm` without deleting it, prepare the virtual environment, configure Ollama and Weaviate using `.env` and define the OpenTelemetry variables. **No need to repeat `docker run` if the container already exists.**
+Before running the program, you must follow [section 6.8 of `06_observability.md`](./06_observability.md#68-local-installation-and-connection-with-grafana). It details, **step-by-step and for macOS/Linux and Windows**, how to check Docker, build or resume the container `grafana-lgtm` without deleting it, prepare the virtual environment, configure Ollama and Weaviate using `.env` and define the OpenTelemetry variables. **No need to repeat `docker run` if the container already exists.**
 
 After this configuration is complete, access to the collection is checked `Recetas` and then the wizard runs. If the check `--check` fails, it needs to be fixed before running the second command.
 
@@ -1681,7 +1681,7 @@ From `http://localhost:3000` can be entered in **Explore → Tempo** and search:
 { resource.service.name = "shopping-rag-weaviate-otel" }
 ```
 
-The dashboard **`RAG recetas`** organizes information into four areas. The **steps to create all the panels, the TraceQL queries, the selector `TraceId` and the links from the table to the graph** are explained in [section 6.9](./06_observalility.md#69-creation-and-configuration-of-the-grafana-dashboard). Here's what each result allows you to observe:
+The dashboard **`RAG recetas`** organizes information into four areas. The **steps to create all the panels, the TraceQL queries, the selector `TraceId` and the links from the table to the graph** are explained in [section 6.9](./06_observability.md#69-creation-and-configuration-of-the-grafana-dashboard). Here's what each result allows you to observe:
 
 **1. Overall performance.** Number of executions, average duration, Ollama time and semantic search time.
 
@@ -1707,7 +1707,7 @@ If the trace corresponds to a recipe search, the RAG generation and search spans
 
 Dashboard token metrics correspond to the **chosen time period** and do not change automatically when a trace is selected. The specific trace is consulted in the Node Graph or in the Tempo detail. Unlike Opik, which integrates trace and metrics presentation into the same platform, this alternative combines an open instrumentation standard (**OpenTelemetry**), a trace backend (**Tempo**), and a visualization interface (**Grafana**).
 
-Finally, to **stop and resume practice without losing the container**, you need to use `docker stop grafana-lgtm` and `docker start grafana-lgtm`, as explained in **step 3 of [section 6.8](./06_observalility.md#68-local-installation-and-connection-with-grafana)**. It should not be run `docker run` every day. For detailed interpretation of visualizations, limitations and comparison with Opik, see **sections 6.9–6.11 of [`06_observalility.md`](./06_observalility.md#69-creation-and-configuration-of-the-grafana-dashboard)**.
+Finally, to **stop and resume practice without losing the container**, you need to use `docker stop grafana-lgtm` and `docker start grafana-lgtm`, as explained in **step 3 of [section 6.8](./06_observability.md#68-local-installation-and-connection-with-grafana)**. It should not be run `docker run` every day. For detailed interpretation of visualizations, limitations and comparison with Opik, see **sections 6.9–6.11 of [`06_observability.md`](./06_observability.md#69-creation-and-configuration-of-the-grafana-dashboard)**.
 
 ### 8.13. Observability of RAG with LangSmith — `12_shopping_list_weaviate_langsmith.py`
 
@@ -1804,7 +1804,7 @@ flowchart TD
 
 **Setup and run (from repository root):**
 
-Free account creation, virtual environment preparation, file configuration `.env` and error resolution are detailed in [section 6.11.1 of `06_observalility.md`](./06_observalility.md#6111-installation-and-configuration). No need to create a second agent or deploy the program to the cloud.
+Free account creation, virtual environment preparation, file configuration `.env` and error resolution are detailed in [section 6.11.1 of `06_observability.md`](./06_observability.md#6111-installation-and-configuration). No need to create a second agent or deploy the program to the cloud.
 
 **1. Dependencies:** with the virtual environment enabled, if the repository dependencies are not already installed, run the following commands, common to macOS, Linux, and Windows:
 
@@ -1865,6 +1865,6 @@ The request "Recommend recipes with eggs and potatoes" records a total duration 
 
 The first inference takes 2.79s and the second 3.37s. The node `search_recipe` takes 5.59s and includes both retrieval and generation. Waterfall allows you to check when each operation is executed without counting the durations of child runs twice.
 
-To compare overall performance, go to **Monitoring → Analytics**. Figures 12–14 of [section 6.13 of `06_observalility.md`](./06_observalility.md#613-monitoring-and-interpretation-of-the-results) show volume and latency of traces, tool calls, and node executions. They allow checking that a vector search is more expensive than direct Python operations on the list. The [section 6.12](./06_observalility.md#612-analysis-of-traces-and-execution-flow) explains how to interpret a trace and the Waterfall, [section 6.14](./06_observalility.md#614-comparison-between-opik-opentelemetry-and-langsmith) compares the three platforms.
+To compare overall performance, go to **Monitoring → Analytics**. Figures 12–14 of [section 6.13 of `06_observability.md`](./06_observability.md#613-monitoring-and-interpretation-of-the-results) show volume and latency of traces, tool calls, and node executions. They allow checking that a vector search is more expensive than direct Python operations on the list. The [section 6.12](./06_observability.md#612-analysis-of-traces-and-execution-flow) explains how to interpret a trace and the Waterfall, [section 6.14](./06_observability.md#614-comparison-between-opik-opentelemetry-and-langsmith) compares the three platforms.
 
 LangSmith can send prompt content, responses, and status to the cloud. Test data must be used and credentials must be protected.
